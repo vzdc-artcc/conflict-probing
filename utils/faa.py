@@ -97,8 +97,8 @@ def deconstruct_procedure(procedure, transition):
     procedure = procedure.upper()
     transition = transition.upper()
 
-    star_p = _procedure_points("STAR_RTE", f"{transition}.{procedure}")
-    sid_p = _procedure_points("DP_RTE", f"{procedure}.{transition}")
+    star_p = _star_transition_points(f"{transition}.{procedure}", transition)
+    sid_p = _sid_transition_points(f"{procedure}.{transition}", transition)
 
     if not sid_p and not star_p:
         if procedure.startswith(transition):
@@ -113,11 +113,34 @@ def deconstruct_procedure(procedure, transition):
     return sid_p + star_p
 
 
-def _procedure_points(table, transition_code):
-    # NASR numbers points in reverse flight order
-    rows = query(f"SELECT POINT FROM {table} WHERE TRANSITION_COMPUTER_CODE = ? ORDER BY POINT_SEQ DESC, rowid",
-                 (transition_code,))
-    return [row["POINT"] for row in rows]
+def _star_transition_points(transition_code, transition):
+    """Points in flight order: a STAR transition starts at its transition fix."""
+    points = _transition_points("STAR_RTE", transition_code, transition)
+    return points[::-1] if points and points[-1] == transition else points
+
+
+def _sid_transition_points(transition_code, transition):
+    """Points in flight order: a SID transition ends at its transition fix."""
+    points = _transition_points("DP_RTE", transition_code, transition)
+    return points[::-1] if points and points[0] == transition else points
+
+
+def _transition_points(table, transition_code, transition):
+    """Points of one transition in POINT_SEQ order.
+
+    That order is not the flight order in every NASR cycle (the FAA reversed it during 2026), so
+    callers must work out the direction from the transition fix.
+    """
+    rows = query(f"SELECT ROUTE_NAME, POINT FROM {table} WHERE TRANSITION_COMPUTER_CODE = ? "
+                 "ORDER BY POINT_SEQ, rowid", (transition_code,))
+    # NASR files a few transitions with another route under the same code, so keep them apart
+    routes = {}
+    for row in rows:
+        routes.setdefault(row["ROUTE_NAME"], []).append(row["POINT"])
+    for points in routes.values():
+        if transition in (points[0], points[-1]):
+            return points
+    return next(iter(routes.values()), [])
 
 
 def deconstruct_awy(awy_id, from_fix, to_fix):
@@ -128,23 +151,19 @@ def deconstruct_awy(awy_id, from_fix, to_fix):
 
     waypoints = rows[0]["AIRWAY_STRING"].split(' ')
 
-    if from_fix:
-        from_fix = from_fix.upper()
-        if from_fix in waypoints:
-            start_index = waypoints.index(from_fix) + 1
-            waypoints = waypoints[start_index:]
-        else:
-            return []
+    from_fix = from_fix.upper() if from_fix else None
+    to_fix = to_fix.upper() if to_fix else None
 
-    if to_fix:
-        to_fix = to_fix.upper()
-        if to_fix in waypoints:
-            end_index = waypoints.index(to_fix)
-            waypoints = waypoints[:end_index]
-        else:
-            return []
+    if (from_fix and from_fix not in waypoints) or (to_fix and to_fix not in waypoints):
+        return []
 
-    return waypoints
+    # AIRWAY_STRING lists fixes in one direction, but airways are flown both ways
+    if from_fix and to_fix and waypoints.index(from_fix) > waypoints.index(to_fix):
+        waypoints.reverse()
+
+    start_index = waypoints.index(from_fix) + 1 if from_fix else 0
+    end_index = waypoints.index(to_fix) if to_fix else len(waypoints)
+    return waypoints[start_index:end_index]
 
 
 def _find_lat_lon(table, id_column, point):

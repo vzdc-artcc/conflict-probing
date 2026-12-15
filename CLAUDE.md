@@ -85,7 +85,11 @@ Positional logic in `core/flightplan_route.py`. Unknown tokens are skipped silen
   `/decode`. `KIAD JCOBY4 AGARD` does not expand the SID; `KIAD JCOBY4 AGARD KATL` does.
 - Only procedure *transitions* are expanded. NASR `BODY` rows have no `TRANSITION_COMPUTER_CODE`, so they never
   match.
-- NASR lists procedure points in reverse flight order. The descending `POINT_SEQ` sort is correct; don't "fix" it.
+- **`POINT_SEQ` is not reliably in flight order.** The FAA reversed it between the March and October 2026 cycles,
+  which made every SID and STAR decode backwards. Direction is worked out from the transition fix instead: a STAR
+  transition starts there, a SID transition ends there. Don't go back to relying on the sort order.
+- Fix and navaid names aren't unique worldwide, and only US data is loaded, so a foreign fix can resolve to a US
+  navaid with the same name (`CON`).
 - Airways match only `J/V/Q/T` + digits; `Y`, `L`, `M` etc. are skipped. Where an ID has several rows (`V1`
   has contiguous US and Hawaii rows), the first is used.
 
@@ -93,14 +97,10 @@ Positional logic in `core/flightplan_route.py`. Unknown tokens are skipped silen
 
 Found by reading and running the code on 2026-12-14. Remove entries as they are fixed.
 
-- Airways flown against the order of NASR's `AIRWAY_STRING` lose all intermediate points (`deconstruct_awy`).
-  This affects `/decode` and probe accuracy.
 - Startup needs NASR, PRD and VATSIM all reachable; any failure stops the app from starting.
 - `predict_lat_long_alt` raises on a missing or non-numeric filed altitude, so one bad flight plan fails the
   whole refresh. `FL350` is also misparsed (string repetition), which disables the cruise cap.
 - The VATSIM request has no timeout. A hang would hold `update_lock` and stop all later refreshes.
-- Five STAR transitions (e.g. `GABBL.MDNYT2`) have two routes filed under one code in NASR, so `/decode`
-  interleaves them into a garbled track.
 - The last `p_steps` entry is always null with no `mins` key: 26 slots are allocated, but float accumulation
   ends the loop after 25.
 
