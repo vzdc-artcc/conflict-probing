@@ -1,18 +1,14 @@
-from functools import cache
 import numpy as np
 
 from config import WAYPOINT_TOLERANCE_NM
 from utils.geo_constants import EARTH_RADIUS_NM
 
-@cache
 def deg2rad(deg):
     return deg * np.pi / 180.0
 
-@cache
 def nm_to_radians(nm):
     return nm * np.pi / 10800.0
 
-@cache
 def radians_to_nm(angle_rad):
     return angle_rad * (10800.0 / np.pi)
 

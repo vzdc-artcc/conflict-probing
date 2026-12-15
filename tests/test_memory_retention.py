@@ -3,11 +3,13 @@ import importlib.util
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from utils import vertical_speed
+from utils.great_circle import is_point_on_path
 
 
 class VerticalSpeedHistoryTests(unittest.TestCase):
@@ -32,6 +34,24 @@ class VerticalSpeedHistoryTests(unittest.TestCase):
             self.assertIn("CURRENT", saved_data)
             self.assertIn("NEW", saved_data)
             self.assertNotEqual(aircraft[0]["vertical_speed"], 0)
+
+
+class GreatCircleRetentionTests(unittest.TestCase):
+    def test_does_not_retain_aircraft_positions(self):
+        def check_positions(start, count):
+            for i in range(start, start + count):
+                is_point_on_path((38.0, -78.0), (39.0, -76.0), (38.5 + i * 1e-6, -77.0))
+
+        check_positions(0, 100)  # warm up before measuring
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            check_positions(100, 2000)
+            after, _ = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        self.assertLess(after - before, 50_000)
 
 
 @unittest.skipUnless(
