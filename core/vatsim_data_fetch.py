@@ -1,15 +1,18 @@
+import requests
+
 from config import VATSIM_DATA_URL, BOTTOM_LEFT_LIMIT, TOP_RIGHT_LIMIT, ALTITUDE_FLOOR_FT
 from utils.vertical_speed import batch_compute_vertical_speed
 
-def fetch_vatsim_data():
-    import requests
+VATSIM_TIMEOUT_SECONDS = 10
 
+def fetch_vatsim_data():
     min_lat = BOTTOM_LEFT_LIMIT[0]
     min_lon = BOTTOM_LEFT_LIMIT[1]
     max_lat = TOP_RIGHT_LIMIT[0]
     max_lon = TOP_RIGHT_LIMIT[1]
 
-    response = requests.get(VATSIM_DATA_URL)
+    response = requests.get(VATSIM_DATA_URL, timeout=VATSIM_TIMEOUT_SECONDS)
+    response.raise_for_status()
     data = response.json()
 
     pilots = []
@@ -32,6 +35,7 @@ def fetch_vatsim_data():
             'latitude': lat,
             'longitude': lon,
             'altitude': altitude,
+            'altimeter': pilot.get('qnh_i_hg'),
             'ground_speed': pilot.get('groundspeed'),
             'heading': pilot.get('heading'),
             'departure': pilot.get('flight_plan', {}).get('departure'),
