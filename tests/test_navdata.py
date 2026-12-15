@@ -14,9 +14,10 @@ NASR_CSVS = {
     "NAV_BASE": 'NAV_ID,LAT_DECIMAL,LONG_DECIMAL\n"AML",38.9,-77.5\n"AML",1,1\n',
     "FIX_BASE": 'FIX_ID,LAT_DECIMAL,LONG_DECIMAL\n"FIXAA",38,-77\n"FIXBB",37,-78\n"FIXCC",36,-79\n"FIXDD",35,-80\n',
     "AWY_BASE": 'AWY_ID,AIRWAY_STRING\n"Q97","FIXAA FIXBB FIXCC FIXDD"\n',
-    "DP_RTE": 'TRANSITION_COMPUTER_CODE,POINT_SEQ,POINT\n"TESTT1.FIXCC",10,"FIXCC"\n'
-              '"TESTT1.FIXCC",20,"FIXBB"\n"TESTT1.FIXCC",100,"FIXAA"\n',
-    "STAR_RTE": 'TRANSITION_COMPUTER_CODE,POINT_SEQ,POINT\n"",10,"FIXDD"\n',
+    "DP_RTE": 'ROUTE_NAME,TRANSITION_COMPUTER_CODE,POINT_SEQ,POINT\n"T","TESTT1.FIXCC",10,"FIXAA"\n'
+              '"T","TESTT1.FIXCC",20,"FIXBB"\n"T","TESTT1.FIXCC",100,"FIXCC"\n',
+    "STAR_RTE": 'ROUTE_NAME,TRANSITION_COMPUTER_CODE,POINT_SEQ,POINT\n"BODY","",10,"FIXDD"\n'
+                '"T","FIXAA.ARRIV2",10,"FIXAA"\n"T","FIXAA.ARRIV2",20,"FIXBB"\n"T","FIXAA.ARRIV2",100,"FIXCC"\n',
     "ATC_BASE": 'SITE_NO,FACILITY_ID,ICAO_ID,TWR_HRS\n"24226.1","IAD","KIAD","24"\n"","PCT","",""\n"00103.","00R","",""\n',
 }
 PRD_CSV = "﻿Orig,Route String,Dest,Hours1,Hours2,Hours3,Type,Area,Altitude,Aircraft,Direction,Seq,DCNTR,ACNTR\n" \
@@ -94,8 +95,34 @@ class NavdataTests(unittest.TestCase):
     def test_route_decoding(self):
         self.assertEqual(self.names("KIAD FIXAA Q97 FIXDD KATL"), ["KIAD", "FIXAA", "FIXBB", "FIXCC", "FIXDD", "KATL"])
         self.assertEqual(self.names("KIAD TESTT1 FIXCC KATL"), ["KIAD", "FIXAA", "FIXBB", "FIXCC", "KATL"])
+        self.assertEqual(self.names("KATL FIXAA ARRIV2 KIAD"), ["KATL", "FIXAA", "FIXBB", "FIXCC", "KIAD"])
         self.assertEqual(faa.get_lat_lon("AML"), (38.9, -77.5))
         self.assertIsNone(faa.get_lat_lon("IAD"))
+
+    def test_procedures_follow_flight_order_when_nasr_reverses_them(self):
+        def reverse(text):
+            header, *rows = text.splitlines()
+            sequence = {"10": "100", "20": "20", "100": "10"}
+            fields = [row.split(",") for row in rows]
+            return "\n".join([header] + [",".join([r[0], r[1], sequence[r[2]], r[3]]) for r in fields]) + "\n"
+
+        self.refresh_nasr(NASR_CSVS | {name: reverse(NASR_CSVS[name]) for name in ("DP_RTE", "STAR_RTE")})
+        self.assertEqual(self.names("KIAD TESTT1 FIXCC KATL"), ["KIAD", "FIXAA", "FIXBB", "FIXCC", "KATL"])
+        self.assertEqual(self.names("KATL FIXAA ARRIV2 KIAD"), ["KATL", "FIXAA", "FIXBB", "FIXCC", "KIAD"])
+
+    def test_routes_sharing_a_transition_code_are_not_mixed(self):
+        self.refresh_nasr(NASR_CSVS | {"STAR_RTE": NASR_CSVS["STAR_RTE"].replace(
+            '"T","FIXAA.ARRIV2",10,', '"OTHER","FIXAA.ARRIV2",10,"FIXDD"\n"OTHER","FIXAA.ARRIV2",20,"FIXCC"\n'
+                                      '"T","FIXAA.ARRIV2",10,')})
+        self.assertEqual(self.names("KATL FIXAA ARRIV2 KIAD"), ["KATL", "FIXAA", "FIXBB", "FIXCC", "KIAD"])
+
+    def test_airways_expand_in_both_directions(self):
+        self.assertEqual(self.names("FIXAA Q97 FIXDD"), ["FIXAA", "FIXBB", "FIXCC", "FIXDD"])
+        self.assertEqual(self.names("FIXDD Q97 FIXAA"), ["FIXDD", "FIXCC", "FIXBB", "FIXAA"])
+        self.assertEqual(self.names("FIXDD Q97 KATL"), ["FIXDD", "KATL"])
+
+    def test_consecutive_repeated_points_are_merged(self):
+        self.assertEqual(self.names("KIAD FIXAA FIXAA/N0450F350 KATL"), ["KIAD", "FIXAA", "KATL"])
 
     def test_refresh_replaces_data_and_cached_lookups(self):
         self.assertEqual(faa.get_lat_lon("FIXAA"), (38.0, -77.0))

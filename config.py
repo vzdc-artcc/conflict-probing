@@ -14,11 +14,15 @@ TOP_RIGHT_LIMIT = (41, -71.5)
 
 ALTITUDE_FLOOR_FT = 10000
 VS_ZERO_RANGE = (-150, 150)
+# at and above this altitude aircraft fly flight levels (standard pressure) instead of true altitude
+PRESSURE_ALTITUDE_FLOOR_FT = 18000
 
 WAYPOINT_TOLERANCE_NM = 10
 
 PREDICTION_MINUTES_AHEAD = 20
 PREDICTION_PRECISION_MINUTES = 0.8
+# conflicts are checked this many times per prediction step, so fast head-on traffic isn't missed between steps
+CONFLICT_CHECKS_PER_STEP = 4
 
 LATERAL_SEPARATION_RED_NM = 5.0
 # account for pressure differences

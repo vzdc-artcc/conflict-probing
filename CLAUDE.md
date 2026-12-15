@@ -64,12 +64,21 @@ are a contract with code outside this repo: don't rename them casually.
 2. Expand `departure route arrival` to coordinates.
 3. Find the first route segment within 10 NM of the aircraft. Aircraft with no match are **dropped from the
    output entirely**, so they appear in neither `alerts` nor `non_alerts`.
-4. Step 0 to 20 minutes ahead in 0.8-minute steps, flying current heading to the next waypoint and then the
-   route. Altitude is extrapolated from vertical speed, capped at filed cruise for climbs.
-5. Compare all pairs at each step. RED is < 5 NM and < 750 ft; YELLOW is < 12 NM and < 1000 ft. Both
-   aircraft's off-route deviations are subtracted from lateral distance, which makes it deliberately
-   conservative.
+4. Predict 0 to 20 minutes ahead, flying direct to the next waypoint and then the route. `p_steps` has one entry
+   per 0.8 minutes; conflicts are checked 4 times per step so fast head-on traffic isn't missed.
+   Altitude is extrapolated from vertical speed. Climbs level off at filed cruise, and prediction stops once a
+   descending aircraft would have landed. Heading isn't used, because wind makes it differ from the flight path.
+5. Compare all pairs at each step. RED is < 5 NM and < 750 ft; YELLOW is < 12 NM and < 1000 ft.
 6. Keep one conflict per callsign: highest severity, then earliest.
+
+**Altitudes:** VATSIM reports true altitude, but aircraft at 18,000 ft and above fly pressure altitude. The probe
+converts using each pilot's `qnh_i_hg` (`indicated_altitude`), which puts 99% of level cruising traffic on an exact
+flight level; without it, correctly separated aircraft look like conflicts. In the output, `altitude` is as VATSIM
+reports it, while `p_altitude` and the `p_steps` altitudes are converted.
+
+**Accuracy:** checked on 2026-12-14 against 25 minutes of recorded US traffic. Typical position error was 1.0 NM
+10 minutes ahead and 3.1 NM at 19 minutes; the worst 10% were off by 10 NM and 20 NM. Altitude is reliable only for
+level aircraft, as there is no way to know when a pilot will start down.
 
 In the output, `p_steps` is the predicted track. `p_latitude/p_longitude/p_altitude` is the position at
 conflict time for alerts, and the last predicted position for non-alerts. VATSIM has no vertical speed, so it
@@ -85,7 +94,11 @@ Positional logic in `core/flightplan_route.py`. Unknown tokens are skipped silen
   `/decode`. `KIAD JCOBY4 AGARD` does not expand the SID; `KIAD JCOBY4 AGARD KATL` does.
 - Only procedure *transitions* are expanded. NASR `BODY` rows have no `TRANSITION_COMPUTER_CODE`, so they never
   match.
-- NASR lists procedure points in reverse flight order. The descending `POINT_SEQ` sort is correct; don't "fix" it.
+- **`POINT_SEQ` is not reliably in flight order.** The FAA reversed it between the March and October 2026 cycles,
+  which made every SID and STAR decode backwards. Direction is worked out from the transition fix instead: a STAR
+  transition starts there, a SID transition ends there. Don't go back to relying on the sort order.
+- Fix and navaid names aren't unique worldwide, and only US data is loaded, so a foreign fix can resolve to a US
+  navaid with the same name (`CON`).
 - Airways match only `J/V/Q/T` + digits; `Y`, `L`, `M` etc. are skipped. Where an ID has several rows (`V1`
   has contiguous US and Hawaii rows), the first is used.
 
@@ -93,16 +106,11 @@ Positional logic in `core/flightplan_route.py`. Unknown tokens are skipped silen
 
 Found by reading and running the code on 2026-12-14. Remove entries as they are fixed.
 
-- Airways flown against the order of NASR's `AIRWAY_STRING` lose all intermediate points (`deconstruct_awy`).
-  This affects `/decode` and probe accuracy.
 - Startup needs NASR, PRD and VATSIM all reachable; any failure stops the app from starting.
-- `predict_lat_long_alt` raises on a missing or non-numeric filed altitude, so one bad flight plan fails the
-  whole refresh. `FL350` is also misparsed (string repetition), which disables the cruise cap.
-- The VATSIM request has no timeout. A hang would hold `update_lock` and stop all later refreshes.
-- Five STAR transitions (e.g. `GABBL.MDNYT2`) have two routes filed under one code in NASR, so `/decode`
-  interleaves them into a garbled track.
-- The last `p_steps` entry is always null with no `mins` key: 26 slots are allocated, but float accumulation
-  ends the loop after 25.
+- Aircraft more than 10 NM off their filed route are skipped (about 1 in 8 in the ZDC box).
+- Aircraft outside the lat/lon box or below 10,000 ft are ignored, even if they will enter it within minutes.
+- Vertical speed is measured between refreshes, not between VATSIM updates. If a refresh gets unchanged data, it reads
+  0 and the next one reads too high. Using each pilot's `last_updated` would fix it.
 
 ## Development
 
@@ -115,7 +123,7 @@ python -m venv .venv
 
 - `requirements.txt` is UTF-16. pip copes, but grep and some editors don't; keep the encoding in mind when editing.
 - `httpx` isn't a dependency, so FastAPI's `TestClient` won't work without installing it.
-- Tests cover navdata loading, lookups and memory retention, not the probe itself. CI doesn't run them.
+- CI doesn't run the tests.
 - Docker uses Python 3.11.
 
 ## Deployment
