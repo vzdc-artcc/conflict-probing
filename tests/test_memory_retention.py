@@ -1,3 +1,4 @@
+import gc
 import json
 import importlib.util
 import tempfile
@@ -47,6 +48,7 @@ class GreatCircleRetentionTests(unittest.TestCase):
         try:
             before, _ = tracemalloc.get_traced_memory()
             check_positions(100, 2000)
+            gc.collect()
             after, _ = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()

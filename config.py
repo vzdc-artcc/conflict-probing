@@ -27,17 +27,9 @@ LATERAL_SEPARATION_YELLOW_NM = 12.0
 VERTICAL_SEPARATION_YELLOW_FT = 1000.0
 VERTICAL_TOLERANCE_FT = 300
 
-NAVDATA_PATH = "navdata_feather/"
-FIX_FILE = NAVDATA_PATH + "FIX_BASE.feather"
-NAV_FILE = NAVDATA_PATH + "NAV_BASE.feather"
-AWY_FILE = NAVDATA_PATH + "AWY_BASE.feather"
-APT_FILE = NAVDATA_PATH + "APT_BASE.feather"
-SID_FILE = NAVDATA_PATH + "DP_RTE.feather"
-STAR_FILE = NAVDATA_PATH + "STAR_RTE.feather"
-ATC_FILE = NAVDATA_PATH + "ATC_BASE.feather"
+DATA_DIR = "data"
+NAVDATA_DB_FILE = DATA_DIR + "/navdata.db"
 
-FEATHER_DIR = "navdata_feather"
-CSV_DIR = "navdata_csv"
 NASR_DOWNLOAD_URL = "https://nfdc.faa.gov/webContent/28DaySub/extra/"
 NASR_REQUIRED_FILES = [
     "APT_BASE.csv",
@@ -48,11 +40,8 @@ NASR_REQUIRED_FILES = [
     "STAR_RTE.csv",
     "ATC_BASE.csv",
 ]
-NASR_REQUIRED_FILES_SET = {name.upper() for name in NASR_REQUIRED_FILES}
 
 PRD_DOWNLOAD_URL = "https://www.fly.faa.gov/rmt/data_file/prefroutes_db.csv"
-PRD_CSV_FILE = CSV_DIR + "/prefroutes_db.csv"
-PRD_FEATHER_FILE = NAVDATA_PATH + "prefroutes_db.feather"
 
 VERTICAL_SPEED_CACHE_FILE = "data/vertical_speed_data.json"
 DATA_CACHE_FILE = "data/cache.json"

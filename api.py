@@ -7,8 +7,7 @@ import os
 
 from config import REPEAT_TIME, DATA_CACHE_FILE, config_vars
 from conflict_probing import get_aircraft_conflict_status
-from feather import convert_all_navdata_csv_to_feather
-from utils.faa import clear_navdata_cache, update_prd_csv
+from utils.faa import refresh_navdata, refresh_prd
 
 app = FastAPI()
 
@@ -65,8 +64,7 @@ def _nightly_navdata_loop() -> None:
         time.sleep(sleep_seconds)
         try:
             print(f"{NIGHTLY_REFRESH_LOG_PREFIX} Starting navdata refresh")
-            convert_all_navdata_csv_to_feather()
-            clear_navdata_cache()  # Clear cache so new data is loaded
+            refresh_navdata()
             update_cache()
             print(f"{NIGHTLY_REFRESH_LOG_PREFIX} Successfully refreshed navdata")
         except Exception as exc:
@@ -81,8 +79,7 @@ def _weekly_prd_loop() -> None:
         time.sleep(7 * 24 * 60 * 60)
         try:
             print(f"{WEEKLY_PRD_REFRESH_LOG_PREFIX} Starting PRD refresh")
-            update_prd_csv()
-            clear_navdata_cache()
+            refresh_prd()
             print(f"{WEEKLY_PRD_REFRESH_LOG_PREFIX} Successfully refreshed PRD data")
         except Exception as exc:
             print(f"{WEEKLY_PRD_REFRESH_LOG_PREFIX} Refresh failed: {exc}")
@@ -109,8 +106,7 @@ def _start_nightly_navdata_thread() -> None:
 
 @app.on_event("startup")
 def startup_event():
-    clear_navdata_cache()  # Ensure clean start
-    convert_all_navdata_csv_to_feather()
+    refresh_navdata()
     update_cache()
     _start_nightly_navdata_thread()
     _start_weekly_prd_thread()

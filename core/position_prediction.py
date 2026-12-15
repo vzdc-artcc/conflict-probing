@@ -1,15 +1,15 @@
-import numpy as np
+import math
 
 from config import VS_ZERO_RANGE, VERTICAL_TOLERANCE_FT
 from utils.great_circle import great_circle_destination, haversine_distance
 
 def track_between_points(lat1, lon1, lat2, lon2):
-    lat1_rad, lon1_rad, lat2_rad, lon2_rad = map(np.radians, (lat1, lon1, lat2, lon2))
+    lat1_rad, lon1_rad, lat2_rad, lon2_rad = map(math.radians, (lat1, lon1, lat2, lon2))
     dlon = lon2_rad - lon1_rad
-    y = np.sin(dlon) * np.cos(lat2_rad)
-    x = np.cos(lat1_rad) * np.sin(lat2_rad) - np.sin(lat1_rad) * np.cos(lat2_rad) * np.cos(dlon)
-    bearing_deg = np.degrees(np.arctan2(y, x))
-    return float((bearing_deg + 360) % 360)
+    y = math.sin(dlon) * math.cos(lat2_rad)
+    x = math.cos(lat1_rad) * math.sin(lat2_rad) - math.sin(lat1_rad) * math.cos(lat2_rad) * math.cos(dlon)
+    bearing_deg = math.degrees(math.atan2(y, x))
+    return (bearing_deg + 360) % 360
 
 def predict_lat_long_alt(lat, long, alt, vs, gs, trk, next_waypoint, waypoints, crz, mins):
     next_waypoints = waypoints[waypoints.index(next_waypoint):]

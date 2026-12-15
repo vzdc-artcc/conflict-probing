@@ -1,117 +1,109 @@
-from datetime import datetime, timezone
-import shutil
+import re
+import tempfile
 import zipfile
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from pathlib import Path
 
-import pandas as pd
 import requests
 
-from config import APT_FILE, ATC_FILE, NAV_FILE, FIX_FILE, AWY_FILE, SID_FILE, STAR_FILE, NASR_DOWNLOAD_URL, CSV_DIR, FEATHER_DIR, \
-    NASR_REQUIRED_FILES, NASR_REQUIRED_FILES_SET, PRD_DOWNLOAD_URL, PRD_CSV_FILE, PRD_FEATHER_FILE
+from config import DATA_DIR, NASR_DOWNLOAD_URL, NASR_REQUIRED_FILES, PRD_DOWNLOAD_URL
 from utils.great_circle import great_circle_destination
+from utils.navdb import query, replace_tables
 
-# Cache loaded DataFrames at module level
-_navdata_cache = {}
-
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
 
 def get_nasr_zip_name(date):
     return date.strftime("%d_%b_%Y_CSV.zip")
 
-def save_current_nasr_zip(temp_zip_path):
+
+def _save_response(response, file):
+    for chunk in response.iter_content(DOWNLOAD_CHUNK_BYTES):
+        file.write(chunk)
+
+
+def save_current_nasr_zip(file):
+    """Stream the newest NASR zip from the last 28 days into an open binary file."""
     for days_back in range(0, 28):
-        date = datetime.now(timezone.utc) - pd.Timedelta(days=days_back)
+        date = datetime.now(timezone.utc) - timedelta(days=days_back)
         zip_name = get_nasr_zip_name(date)
         test_url = NASR_DOWNLOAD_URL + zip_name
-        response = requests.get(test_url, timeout=10)
-        print(f"Testing NASR URL: {test_url} - Status Code: {response.status_code}")
-        if response.status_code == 200 and response.headers.get('Content-Type') == 'application/zip':
-            temp_zip_path.touch(exist_ok=True)
-
-            with open(temp_zip_path, "wb") as f:
-                f.write(response.content)
-            print(f"Downloaded NASR zip file: {zip_name}")
-            return
+        with requests.get(test_url, timeout=10, stream=True) as response:
+            print(f"Testing NASR URL: {test_url} - Status Code: {response.status_code}")
+            if response.status_code == 200 and response.headers.get('Content-Type') == 'application/zip':
+                _save_response(response, file)
+                print(f"Downloaded NASR zip file: {zip_name}")
+                return
 
     raise RuntimeError("Could not find a valid NASR zip file in the last 28 days.")
 
 
-def ensure_navdata_directories() -> None:
-    Path(CSV_DIR).mkdir(parents=True, exist_ok=True)
-    Path(FEATHER_DIR).mkdir(parents=True, exist_ok=True)
+def _temporary_file():
+    Path(DATA_DIR).mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryFile(dir=DATA_DIR)
 
-def ensure_required_csv_files() -> None:
-    ensure_navdata_directories()
-    missing = []
-    for filename in NASR_REQUIRED_FILES:
-        target = Path(CSV_DIR) / filename
-        if not target.exists():
-            target.touch()
-            missing.append(filename)
-    if missing:
-        print(
-            "Created placeholder CSV files for missing NASR datasets: "
-            + ", ".join(missing)
-        )
 
-def update_navdata_csv():
-    ensure_navdata_directories()
-    ensure_required_csv_files()
-    zip_path = Path(CSV_DIR) / "latest_nasr_download.zip"
+def refresh_nasr():
+    """Download the current NASR CSVs and load the required ones into the navdata database."""
+    with _temporary_file() as file:
+        save_current_nasr_zip(file)
 
-    try:
-        save_current_nasr_zip(zip_path)
+        with zipfile.ZipFile(file) as archive:
+            members = {Path(m).name.upper(): m for m in archive.namelist()}
+            missing = [name for name in NASR_REQUIRED_FILES if name.upper() not in members]
+            if missing:
+                raise RuntimeError("NASR archive is missing: " + ", ".join(missing))
 
-        with zipfile.ZipFile(zip_path) as archive:
-            csv_members = [m for m in archive.namelist() if m.lower().endswith(".csv")]
-            if not csv_members:
-                raise RuntimeError("No CSV files found inside NASR archive.")
+            replace_tables({
+                Path(name).stem: lambda member=members[name.upper()]: archive.open(member)
+                for name in NASR_REQUIRED_FILES
+            })
+    clear_navdata_cache()
 
-            for member in csv_members:
-                if Path(member).name.upper() not in NASR_REQUIRED_FILES_SET:
-                    continue
 
-                target_path = Path(CSV_DIR) / Path(member).name
-                with archive.open(member) as src, open(target_path, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                print(f"Saved {target_path}")
+def refresh_prd():
+    """Download the FAA preferred routes and load them into the navdata database."""
+    with _temporary_file() as file:
+        with requests.get(PRD_DOWNLOAD_URL, timeout=30, stream=True) as response:
+            if response.status_code != 200:
+                raise RuntimeError(f"Failed to download PRD data: HTTP {response.status_code}")
+            _save_response(response, file)
+        file.flush()
 
-    finally:
-        if zip_path.exists():
-            zip_path.unlink()
-            pass
+        def open_csv():
+            file.seek(0)
+            # closefd=False: a retry with another encoding must be able to reopen the file
+            return open(file.fileno(), "rb", closefd=False)
 
-def load_faa_nasr_data(path):
-    if path not in _navdata_cache:
-        _navdata_cache[path] = pd.read_feather(path)
-    return _navdata_cache[path]
+        replace_tables({"PRD": open_csv})
+
+
+def refresh_navdata():
+    refresh_nasr()
+    refresh_prd()
+
 
 def clear_navdata_cache():
-    """Call this after nightly refresh to reload fresh data."""
-    _navdata_cache.clear()
+    """Drop cached lookups so refreshed data is used."""
     get_lat_lon.cache_clear()
+
 
 def deconstruct_procedure(procedure, transition):
 
     if (not procedure) or (not transition):
         return []
 
-    sid = load_faa_nasr_data(SID_FILE)
-    star = load_faa_nasr_data(STAR_FILE)
     procedure = procedure.upper()
     transition = transition.upper()
 
-    star_points = star[star['TRANSITION_COMPUTER_CODE'] == f"{transition}.{procedure}"]
-    sid_points = sid[sid['TRANSITION_COMPUTER_CODE'] == f"{procedure}.{transition}"]
+    star_p = _procedure_points("STAR_RTE", f"{transition}.{procedure}")
+    sid_p = _procedure_points("DP_RTE", f"{procedure}.{transition}")
 
-    if sid_points.empty and star_points.empty:
+    if not sid_p and not star_p:
         if procedure.startswith(transition):
             return [transition]
         return []
-
-    sid_p = sort_points_by_seq(sid_points)
-    star_p = sort_points_by_seq(star_points)
 
     if len(sid_p) > 0 and sid_p[len(sid_p) - 1] == transition:
         sid_p = sid_p[:-1]
@@ -120,22 +112,21 @@ def deconstruct_procedure(procedure, transition):
 
     return sid_p + star_p
 
-def sort_points_by_seq(points):
-    if points.empty:
-        return []
-    sorted_points = points.sort_values('POINT_SEQ', ascending=False)
-    return sorted_points['POINT'].tolist()
+
+def _procedure_points(table, transition_code):
+    # NASR numbers points in reverse flight order
+    rows = query(f"SELECT POINT FROM {table} WHERE TRANSITION_COMPUTER_CODE = ? ORDER BY POINT_SEQ DESC, rowid",
+                 (transition_code,))
+    return [row["POINT"] for row in rows]
+
 
 def deconstruct_awy(awy_id, from_fix, to_fix):
-    awy = load_faa_nasr_data(AWY_FILE)
+    rows = query("SELECT AIRWAY_STRING FROM AWY_BASE WHERE AWY_ID = ? ORDER BY rowid LIMIT 1", (awy_id.upper(),))
 
-    awy_id = awy_id.upper()
-    awy_row = awy[awy['AWY_ID'] == awy_id]
-
-    if awy_row.empty:
+    if not rows or not rows[0]["AIRWAY_STRING"]:
         return []
 
-    waypoints = awy_row.iloc[0]['AIRWAY_STRING'].split(' ')
+    waypoints = rows[0]["AIRWAY_STRING"].split(' ')
 
     if from_fix:
         from_fix = from_fix.upper()
@@ -155,14 +146,15 @@ def deconstruct_awy(awy_id, from_fix, to_fix):
 
     return waypoints
 
+
+def _find_lat_lon(table, id_column, point):
+    rows = query(f"SELECT LAT_DECIMAL, LONG_DECIMAL FROM {table} WHERE {id_column} = ? ORDER BY rowid LIMIT 1",
+                 (point,))
+    return tuple(rows[0]) if rows else None
+
+
 @lru_cache(maxsize=10000)
 def get_lat_lon(point):
-    import re
-
-    apt = load_faa_nasr_data(APT_FILE)
-    nav = load_faa_nasr_data(NAV_FILE)
-    fix = load_faa_nasr_data(FIX_FILE)
-
     if re.match(r"^[A-Z]{3}\d{3}\d{3}$", point):
         navaid = point[:3].upper()
 
@@ -176,82 +168,46 @@ def get_lat_lon(point):
 
         return great_circle_destination(lat, lon, radial_deg, distance_nm)
 
-    entry = fix[fix['FIX_ID'] == point]
-
-    if entry.empty:
-        entry = nav[nav['NAV_ID'] == point]
-
-    if entry.empty:
-        if len(point) == 4 and point[0] == 'K':
-            entry = apt[apt['ARPT_ID'] == point[1:]]
-
-    if entry.empty:
-        return None
-
-    lat = entry.iloc[0]['LAT_DECIMAL']
-    lon = entry.iloc[0]['LONG_DECIMAL']
-    return lat, lon
-
-def update_prd_csv():
-    from feather import safe_read_csv
-    ensure_navdata_directories()
-    response = requests.get(PRD_DOWNLOAD_URL, timeout=30)
-    if response.status_code != 200:
-        raise RuntimeError(f"Failed to download PRD data: HTTP {response.status_code}")
-    with open(PRD_CSV_FILE, "wb") as f:
-        f.write(response.content)
-    print(f"Downloaded PRD CSV to {PRD_CSV_FILE}")
-
-    df = safe_read_csv(PRD_CSV_FILE)
-    df.to_feather(PRD_FEATHER_FILE)
-    print(f"Converted PRD CSV -> {PRD_FEATHER_FILE}")
+    lat_lon = _find_lat_lon("FIX_BASE", "FIX_ID", point) or _find_lat_lon("NAV_BASE", "NAV_ID", point)
+    if lat_lon is None and len(point) == 4 and point[0] == 'K':
+        lat_lon = _find_lat_lon("APT_BASE", "ARPT_ID", point[1:])
+    return lat_lon
 
 
 def get_prd_routes(departure=None, arrival=None):
-    df = load_faa_nasr_data(PRD_FEATHER_FILE)
-    mask = pd.Series([True] * len(df), index=df.index)
+    conditions = []
+    params = []
     if departure:
-        mask &= df["Orig"].str.upper() == departure.upper()
+        conditions.append("Orig = ? COLLATE NOCASE")
+        params.append(departure)
     if arrival:
-        mask &= df["Dest"].str.upper() == arrival.upper()
+        conditions.append("Dest = ? COLLATE NOCASE")
+        params.append(arrival)
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
-    def _clean_value(value):
-        if pd.isna(value):
-            return None
-        return value
-
-    def _as_int(value):
-        value = _clean_value(value)
-        if value is None:
-            return None
-        return int(value)
-
-    records = df[mask].to_dict(orient="records")
     return [
         {
-            "origin": _clean_value(record.get("Orig")),
-            "route": _clean_value(record.get("Route String")),
-            "destination": _clean_value(record.get("Dest")),
-            "hours1": _clean_value(record.get("Hours1")),
-            "hours2": _clean_value(record.get("Hours2")),
-            "hours3": _clean_value(record.get("Hours3")),
-            "type": _clean_value(record.get("Type")),
-            "area": _clean_value(record.get("Area")),
-            "altitude": _clean_value(record.get("Altitude")),
-            "aircraft": _clean_value(record.get("Aircraft")),
-            "flow": _clean_value(record.get("Direction")),
-            "seq": _as_int(record.get("Seq")),
-            "d_artcc": _clean_value(record.get("DCNTR")),
-            "a_artcc": _clean_value(record.get("ACNTR")),
+            "origin": row["Orig"],
+            "route": row["Route String"],
+            "destination": row["Dest"],
+            "hours1": row["Hours1"],
+            "hours2": row["Hours2"],
+            "hours3": row["Hours3"],
+            "type": row["Type"],
+            "area": row["Area"],
+            "altitude": row["Altitude"],
+            "aircraft": row["Aircraft"],
+            "flow": row["Direction"],
+            "seq": row["Seq"],
+            "d_artcc": row["DCNTR"],
+            "a_artcc": row["ACNTR"],
         }
-        for record in records
+        for row in query(f"SELECT * FROM PRD {where} ORDER BY rowid", params)
     ]
 
 
 def get_atc_data(airport_id):
-    atc = load_faa_nasr_data(ATC_FILE)
-    entry = atc[(atc['FACILITY_ID'] == airport_id.upper()) | (atc['ICAO_ID'] == airport_id.upper())]
-    if entry.empty:
-        return None
-
-    return entry.iloc[0].to_dict()
+    airport_id = airport_id.upper()
+    rows = query("SELECT * FROM ATC_BASE WHERE FACILITY_ID = ? OR ICAO_ID = ? ORDER BY rowid LIMIT 1",
+                 (airport_id, airport_id))
+    return dict(rows[0]) if rows else None
