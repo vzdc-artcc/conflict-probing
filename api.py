@@ -138,6 +138,11 @@ def atc_data(id: str = ""):
     from utils.faa import get_atc_data
     return get_atc_data(id)
 
+@app.get("/boundary")
+def boundary():
+    from core.boundary import get_boundary_geojson
+    return get_boundary_geojson()
+
 @app.get("/config")
 def config():
     return config_vars()

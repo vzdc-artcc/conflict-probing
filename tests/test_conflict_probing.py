@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 
 import conflict_probing
 from core import flightplan_route, vatsim_data_fetch
+from core.boundary import is_inside_polygon
 from core.position_prediction import indicated_altitude, parse_cruising_altitude, predict_altitude
 
 FIXES = {"WESTT": (38.0, -79.0), "EASTT": (38.0, -75.0), "NORTH": (40.0, -77.0)}
@@ -86,13 +87,42 @@ class AltitudeTests(unittest.TestCase):
         self.assertEqual(predict_altitude(38000, -1000, 35000, 1), 37000)
 
 
+class BoundaryTests(unittest.TestCase):
+    def test_concave_polygon(self):
+        # a U shape, open to the north between longitudes -78 and -76
+        polygon = [(40, -80), (40, -78), (37, -78), (37, -76), (40, -76), (40, -74), (35, -74), (35, -80)]
+        for points in (polygon, polygon[::-1], polygon + polygon[:1]):
+            for lat, lon, expected in ((39, -79, True), (39, -75, True), (36, -77, True), (39, -77, False),
+                                       (37, -79, True), (37, -81, False), (41, -79, False), (34, -77, False)):
+                self.assertEqual(is_inside_polygon(lat, lon, points), expected, (lat, lon))
+
+
 class VatsimFetchTests(unittest.TestCase):
-    def test_request_has_a_timeout(self):
-        response = Mock(json=Mock(return_value={"pilots": []}))
+    BOUNDARIES = {"LOW": [(38, -78), (38, -76), (36, -77)], "HIGH": [(42, -78), (42, -76), (40, -77)]}
+
+    def fetch(self, *pilots):
+        response = Mock(json=Mock(return_value={"pilots": list(pilots)}))
         with patch.object(vatsim_data_fetch.requests, "get", return_value=response) as get, \
+                patch.object(vatsim_data_fetch, "get_artcc_boundary", side_effect=lambda _, name: self.BOUNDARIES[name]), \
                 patch.object(vatsim_data_fetch, "batch_compute_vertical_speed", side_effect=lambda pilots: pilots):
-            self.assertEqual(vatsim_data_fetch.fetch_vatsim_data(), [])
+            return [pilot["callsign"] for pilot in vatsim_data_fetch.fetch_vatsim_data()], get
+
+    def test_request_has_a_timeout(self):
+        callsigns, get = self.fetch()
+        self.assertEqual(callsigns, [])
         self.assertGreater(get.call_args.kwargs["timeout"], 0)
+
+    def test_boundary_depends_on_altitude(self):
+        def pilot(callsign, latitude, altitude, longitude=-77):
+            return {"callsign": callsign, "latitude": latitude, "longitude": longitude, "altitude": altitude,
+                    "flight_plan": {"flight_rules": "I"}}
+
+        callsigns, _ = self.fetch(
+            pilot("LOW", 37.5, 17999), pilot("ABOVE_LOW", 37.5, 18000),
+            pilot("HIGH", 41.5, 18000), pilot("BELOW_HIGH", 41.5, 17999),
+            pilot("CORNER", 36.1, 12000, longitude=-77.9),  # in the polygon's bounding box, but outside the polygon
+        )
+        self.assertEqual(callsigns, ["LOW", "HIGH"])
 
 
 if __name__ == "__main__":

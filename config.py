@@ -4,13 +4,10 @@ REPEAT_TIME=15
 
 VATSIM_DATA_URL = "https://data.vatsim.net/v3/vatsim-data.json"
 
-# USA COORDINATES
-# BOTTOM_LEFT_LIMIT = (25, -130)
-# TOP_RIGHT_LIMIT = (50, -62.6)
-
-# ZDC COORDINATES
-BOTTOM_LEFT_LIMIT = (33.5, -82.5)
-TOP_RIGHT_LIMIT = (41, -71.5)
+# only aircraft inside this ARTCC's FAA boundary are probed
+PROBE_ARTCC = "ZDC"
+# the FAA publishes a LOW and a HIGH boundary for each ARTCC; HIGH is used at and above this altitude
+HIGH_BOUNDARY_FLOOR_FT = 18000
 
 ALTITUDE_FLOOR_FT = 10000
 VS_ZERO_RANGE = (-150, 150)
@@ -37,6 +34,7 @@ NAVDATA_DB_FILE = DATA_DIR + "/navdata.db"
 NASR_DOWNLOAD_URL = "https://nfdc.faa.gov/webContent/28DaySub/extra/"
 NASR_REQUIRED_FILES = [
     "APT_BASE.csv",
+    "ARB_SEG.csv",
     "AWY_BASE.csv",
     "DP_RTE.csv",
     "FIX_BASE.csv",

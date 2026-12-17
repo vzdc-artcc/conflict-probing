@@ -16,6 +16,7 @@ are a contract with code outside this repo: don't rename them casually.
 | `GET /decode` | `route` | `[{name, latitude, longitude}]`, the route string expanded to coordinates. Blank route gives `[]` |
 | `GET /atc_data` | `id` (FAA or ICAO, any case) | The raw NASR `ATC_BASE` row (tower hours, approach/departure provider, callsigns...), or `null` |
 | `GET /prd` | `origin` and/or `dest` | FAA preferred routes. Keys are renamed in `get_prd_routes`. With neither param, a 200 with an `error` key |
+| `GET /boundary` | none | GeoJSON `FeatureCollection` of the area that is probed: a `LOW` and a `HIGH` polygon, with `artcc`, `structure`, `floor_ft` and `ceiling_ft` (`null` if unlimited) as properties. The IDS map draws it |
 | `GET /config` | none | Every constant in `config.py` |
 
 `/prd` matches FAA 3-letter IDs (`IAD`); `KIAD` returns `[]`. `/decode` is the opposite: airports need the
@@ -26,7 +27,7 @@ are a contract with code outside this repo: don't rename them casually.
 - `api.py`: app, startup, background threads, `/data` caching
 - `config.py`: all tunables, file paths and URLs. There are no env vars. Anything added here shows up in `/config`
 - `conflict_probing.py`: the probe pipeline
-- `core/`: VATSIM fetch, route expansion, current-segment matching, position prediction, collision check
+- `core/`: VATSIM fetch, boundary check, route expansion, current-segment matching, position prediction, collision check
 - `utils/faa.py`: NASR/PRD downloads (`refresh_navdata`) and the fix/airway/procedure/PRD/ATC lookups
 - `utils/navdb.py`: the SQLite store: CSV loading, column types, indexes, the shared read connection
 - `utils/great_circle.py`: spherical geometry (nautical miles, degrees)
@@ -39,7 +40,7 @@ are a contract with code outside this repo: don't rename them casually.
 | Source | Used for | Refresh |
 |---|---|---|
 | VATSIM v3 feed | live aircraft | on demand via `/data`, when older than `REPEAT_TIME` (15 s) |
-| FAA NASR 28-day CSV zip | fixes, navaids, airports, airways, SIDs, STARs, ATC facilities | startup, and nightly at local midnight |
+| FAA NASR 28-day CSV zip | fixes, navaids, airports, airways, SIDs, STARs, ATC facilities, ARTCC boundaries | startup, and nightly at local midnight |
 | FAA PRD `prefroutes_db.csv` | preferred routes | same as NASR, plus a 7-day loop |
 
 - NASR: tries today's date and walks back up to 28 days until a zip exists, then loads only
@@ -60,7 +61,7 @@ are a contract with code outside this repo: don't rename them casually.
 
 ## Conflict probe
 
-1. Fetch pilots with a flight plan, excluding VFR, inside the ZDC lat/lon box and at or above 10,000 ft.
+1. Fetch pilots with a flight plan, excluding VFR, inside the ZDC boundary and at or above 10,000 ft.
 2. Expand `departure route arrival` to coordinates.
 3. Find the first route segment within 10 NM of the aircraft. Aircraft with no match are **dropped from the
    output entirely**, so they appear in neither `alerts` nor `non_alerts`.
@@ -70,6 +71,11 @@ are a contract with code outside this repo: don't rename them casually.
    descending aircraft would have landed. Heading isn't used, because wind makes it differ from the flight path.
 5. Compare all pairs at each step. RED is < 5 NM and < 750 ft; YELLOW is < 12 NM and < 1000 ft.
 6. Keep one conflict per callsign: highest severity, then earliest.
+
+**Boundary:** the polygon comes from NASR `ARB_SEG` for `PROBE_ARTCC`, so it updates with each FAA cycle. The FAA publishes
+a `LOW` and a `HIGH` polygon, which differ for ZDC along the New York side. It gives no altitude for the split, so
+`HIGH_BOUNDARY_FLOOR_FT` (18,000 ft) is our choice. A missing boundary raises an error rather than probing nothing.
+`is_inside_polygon` doesn't handle boundaries crossing the 180 degree meridian.
 
 **Altitudes:** VATSIM reports true altitude, but aircraft at 18,000 ft and above fly pressure altitude. The probe
 converts using each pilot's `qnh_i_hg` (`indicated_altitude`), which puts 99% of level cruising traffic on an exact
@@ -107,8 +113,9 @@ Positional logic in `core/flightplan_route.py`. Unknown tokens are skipped silen
 Found by reading and running the code on 2026-12-14. Remove entries as they are fixed.
 
 - Startup needs NASR, PRD and VATSIM all reachable; any failure stops the app from starting.
-- Aircraft more than 10 NM off their filed route are skipped (about 1 in 8 in the ZDC box).
-- Aircraft outside the lat/lon box or below 10,000 ft are ignored, even if they will enter it within minutes.
+- Aircraft more than 10 NM off their filed route are skipped (about 1 in 8, measured in the old lat/lon box).
+- Aircraft outside the ZDC boundary or below 10,000 ft are ignored, even if they will enter it within minutes. Conflicts
+  between an aircraft just inside the boundary and one just outside are therefore missed.
 - Vertical speed is measured between refreshes, not between VATSIM updates. If a refresh gets unchanged data, it reads
   0 and the next one reads too high. Using each pilot's `last_updated` would fix it.
 

@@ -18,6 +18,7 @@ INTEGER_COLUMNS = {"POINT_SEQ", "Seq"}
 
 INDEXES = {
     "APT_BASE": ["ARPT_ID"],
+    "ARB_SEG": ["LOCATION_ID"],
     "ATC_BASE": ["FACILITY_ID", "ICAO_ID"],
     "AWY_BASE": ["AWY_ID"],
     "DP_RTE": ["TRANSITION_COMPUTER_CODE"],
