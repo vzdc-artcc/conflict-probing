@@ -98,7 +98,7 @@ class NavdataTests(unittest.TestCase):
         self.refresh_nasr({**NASR_CSVS, "ARB_SEG": NASR_CSVS["ARB_SEG"] + low})
         features = get_boundary_geojson()["features"]
         self.assertEqual([feature["properties"] for feature in features], [
-            {"artcc": "ZDC", "structure": "LOW", "floor_ft": 10000, "ceiling_ft": 18000},
+            {"artcc": "ZDC", "structure": "LOW", "floor_ft": 18000, "ceiling_ft": 18000},
             {"artcc": "ZDC", "structure": "HIGH", "floor_ft": 18000, "ceiling_ft": None},
         ])
         self.assertEqual([feature["geometry"]["coordinates"] for feature in features], [

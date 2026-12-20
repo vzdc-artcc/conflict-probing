@@ -9,7 +9,7 @@ PROBE_ARTCC = "ZDC"
 # the FAA publishes a LOW and a HIGH boundary for each ARTCC; HIGH is used at and above this altitude
 HIGH_BOUNDARY_FLOOR_FT = 18000
 
-ALTITUDE_FLOOR_FT = 10000
+ALTITUDE_FLOOR_FT = 18000
 VS_ZERO_RANGE = (-150, 150)
 # at and above this altitude aircraft fly flight levels (standard pressure) instead of true altitude
 PRESSURE_ALTITUDE_FLOOR_FT = 18000

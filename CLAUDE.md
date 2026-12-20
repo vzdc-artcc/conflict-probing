@@ -61,7 +61,7 @@ are a contract with code outside this repo: don't rename them casually.
 
 ## Conflict probe
 
-1. Fetch pilots with a flight plan, excluding VFR, inside the ZDC boundary and at or above 10,000 ft.
+1. Fetch pilots with a flight plan, excluding VFR, inside the ZDC boundary and at or above FL180.
 2. Expand `departure route arrival` to coordinates.
 3. Find the first route segment within 10 NM of the aircraft. Aircraft with no match are **dropped from the
    output entirely**, so they appear in neither `alerts` nor `non_alerts`.
@@ -114,7 +114,7 @@ Found by reading and running the code on 2026-12-14. Remove entries as they are 
 
 - Startup needs NASR, PRD and VATSIM all reachable; any failure stops the app from starting.
 - Aircraft more than 10 NM off their filed route are skipped (about 1 in 8, measured in the old lat/lon box).
-- Aircraft outside the ZDC boundary or below 10,000 ft are ignored, even if they will enter it within minutes. Conflicts
+- Aircraft outside the ZDC boundary or below FL180 are ignored, even if they will enter it within minutes. Conflicts
   between an aircraft just inside the boundary and one just outside are therefore missed.
 - Vertical speed is measured between refreshes, not between VATSIM updates. If a refresh gets unchanged data, it reads
   0 and the next one reads too high. Using each pilot's `last_updated` would fix it.

@@ -112,15 +112,23 @@ class VatsimFetchTests(unittest.TestCase):
         self.assertEqual(callsigns, [])
         self.assertGreater(get.call_args.kwargs["timeout"], 0)
 
-    def test_boundary_depends_on_altitude(self):
-        def pilot(callsign, latitude, altitude, longitude=-77):
-            return {"callsign": callsign, "latitude": latitude, "longitude": longitude, "altitude": altitude,
-                    "flight_plan": {"flight_rules": "I"}}
+    @staticmethod
+    def pilot(callsign, latitude, altitude, longitude=-77):
+        return {"callsign": callsign, "latitude": latitude, "longitude": longitude, "altitude": altitude,
+                "flight_plan": {"flight_rules": "I"}}
 
+    def test_aircraft_below_fl180_are_ignored(self):
+        callsigns, _ = self.fetch(self.pilot("LOW", 37.5, 17999), self.pilot("BELOW_HIGH", 41.5, 17999),
+                                  self.pilot("HIGH", 41.5, 18000))
+        self.assertEqual(callsigns, ["HIGH"])
+
+    @patch.object(vatsim_data_fetch, "ALTITUDE_FLOOR_FT", 10000)  # the LOW boundary only matters with a lower floor
+    def test_boundary_depends_on_altitude(self):
         callsigns, _ = self.fetch(
-            pilot("LOW", 37.5, 17999), pilot("ABOVE_LOW", 37.5, 18000),
-            pilot("HIGH", 41.5, 18000), pilot("BELOW_HIGH", 41.5, 17999),
-            pilot("CORNER", 36.1, 12000, longitude=-77.9),  # in the polygon's bounding box, but outside the polygon
+            self.pilot("LOW", 37.5, 17999), self.pilot("ABOVE_LOW", 37.5, 18000),
+            self.pilot("HIGH", 41.5, 18000), self.pilot("BELOW_HIGH", 41.5, 17999),
+            # in the polygon's bounding box, but outside the polygon
+            self.pilot("CORNER", 36.1, 12000, longitude=-77.9),
         )
         self.assertEqual(callsigns, ["LOW", "HIGH"])
 
