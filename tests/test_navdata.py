@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from core.boundary import get_boundary_geojson
 from core.flightplan_route import route_to_lat_lon
 from utils import faa, navdb
 
@@ -18,6 +19,9 @@ NASR_CSVS = {
               '"T","TESTT1.FIXCC",20,"FIXBB"\n"T","TESTT1.FIXCC",100,"FIXCC"\n',
     "STAR_RTE": 'ROUTE_NAME,TRANSITION_COMPUTER_CODE,POINT_SEQ,POINT\n"BODY","",10,"FIXDD"\n'
                 '"T","FIXAA.ARRIV2",10,"FIXAA"\n"T","FIXAA.ARRIV2",20,"FIXBB"\n"T","FIXAA.ARRIV2",100,"FIXCC"\n',
+    "ARB_SEG": 'LOCATION_ID,ALTITUDE,TYPE,POINT_SEQ,LAT_DECIMAL,LONG_DECIMAL\n'
+               '"ZDC","HIGH","ARTCC",100,36,-75\n"ZDC","HIGH","ARTCC",20,39,-80\n"ZDC","HIGH","ARTCC",30,39,-75\n'
+               '"ZDC","LOW","ARTCC",10,1,1\n"ZDC","HIGH","FIR",10,2,2\n"ZNY","HIGH","ARTCC",10,3,3\n',
     "ATC_BASE": 'SITE_NO,FACILITY_ID,ICAO_ID,TWR_HRS\n"24226.1","IAD","KIAD","24"\n"","PCT","",""\n"00103.","00R","",""\n',
 }
 PRD_CSV = "﻿Orig,Route String,Dest,Hours1,Hours2,Hours3,Type,Area,Altitude,Aircraft,Direction,Seq,DCNTR,ACNTR\n" \
@@ -83,6 +87,24 @@ class NavdataTests(unittest.TestCase):
         data = faa.get_atc_data("PCT")
         self.assertIsNone(data["SITE_NO"])
         json.dumps(data, allow_nan=False)
+
+    def test_artcc_boundary(self):
+        self.assertEqual(faa.get_artcc_boundary("ZDC", "HIGH"), [(39.0, -80.0), (39.0, -75.0), (36.0, -75.0)])
+        with self.assertRaises(RuntimeError):
+            faa.get_artcc_boundary("ZZZ", "HIGH")
+
+    def test_boundary_geojson(self):
+        low = '"ZDC","LOW","ARTCC",20,1,2\n"ZDC","LOW","ARTCC",30,2,2\n'
+        self.refresh_nasr({**NASR_CSVS, "ARB_SEG": NASR_CSVS["ARB_SEG"] + low})
+        features = get_boundary_geojson()["features"]
+        self.assertEqual([feature["properties"] for feature in features], [
+            {"artcc": "ZDC", "structure": "LOW", "floor_ft": 18000, "ceiling_ft": 18000},
+            {"artcc": "ZDC", "structure": "HIGH", "floor_ft": 18000, "ceiling_ft": None},
+        ])
+        self.assertEqual([feature["geometry"]["coordinates"] for feature in features], [
+            [[[1, 1], [2, 1], [2, 2], [1, 1]]],
+            [[[-80, 39], [-75, 39], [-75, 36], [-80, 39]]],
+        ])
 
     def test_prd_routes(self):
         self.assertEqual([r["destination"] for r in faa.get_prd_routes(departure="iad")], ["ATL", "ACY"])

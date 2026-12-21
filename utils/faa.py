@@ -193,6 +193,17 @@ def get_lat_lon(point):
     return lat_lon
 
 
+def get_artcc_boundary(artcc_id, altitude_structure):
+    """Points of an ARTCC's HIGH or LOW boundary as (lat, lon), in order around the polygon."""
+    rows = query("SELECT LAT_DECIMAL, LONG_DECIMAL FROM ARB_SEG "
+                 "WHERE LOCATION_ID = ? AND ALTITUDE = ? AND TYPE = 'ARTCC' ORDER BY POINT_SEQ",
+                 (artcc_id, altitude_structure))
+    if len(rows) < 3:
+        # without this, a missing boundary would look like an empty sky
+        raise RuntimeError(f"NASR has no {altitude_structure} boundary for {artcc_id}")
+    return [tuple(row) for row in rows]
+
+
 def get_prd_routes(departure=None, arrival=None):
     conditions = []
     params = []

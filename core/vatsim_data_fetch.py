@@ -1,15 +1,15 @@
 import requests
 
-from config import VATSIM_DATA_URL, BOTTOM_LEFT_LIMIT, TOP_RIGHT_LIMIT, ALTITUDE_FLOOR_FT
+from config import VATSIM_DATA_URL, PROBE_ARTCC, HIGH_BOUNDARY_FLOOR_FT, ALTITUDE_FLOOR_FT
+from core.boundary import is_inside_polygon
+from utils.faa import get_artcc_boundary
 from utils.vertical_speed import batch_compute_vertical_speed
 
 VATSIM_TIMEOUT_SECONDS = 10
 
 def fetch_vatsim_data():
-    min_lat = BOTTOM_LEFT_LIMIT[0]
-    min_lon = BOTTOM_LEFT_LIMIT[1]
-    max_lat = TOP_RIGHT_LIMIT[0]
-    max_lon = TOP_RIGHT_LIMIT[1]
+    low_boundary = get_artcc_boundary(PROBE_ARTCC, "LOW")
+    high_boundary = get_artcc_boundary(PROBE_ARTCC, "HIGH")
 
     response = requests.get(VATSIM_DATA_URL, timeout=VATSIM_TIMEOUT_SECONDS)
     response.raise_for_status()
@@ -28,7 +28,7 @@ def fetch_vatsim_data():
             continue
         elif lat is None or lon is None or altitude is None or (ALTITUDE_FLOOR_FT is not None and altitude < ALTITUDE_FLOOR_FT):
             continue
-        elif (lat < min_lat or lat > max_lat) or (lon < min_lon or lon > max_lon):
+        elif not is_inside_polygon(lat, lon, high_boundary if altitude >= HIGH_BOUNDARY_FLOOR_FT else low_boundary):
             continue
         pilots.append({
             'callsign': pilot.get('callsign'),
