@@ -257,6 +257,11 @@ class ConflictProbeTests(unittest.TestCase):
         _, non_alerts = self.probe(aircraft("A", -78, 35000, latitude=39, track=200, previous_track=200))
         self.assertTrue(non_alerts["A"]["on_heading"])
 
+    def test_stopped_aircraft_off_the_route_are_predicted(self):
+        for i in range(50):
+            _, non_alerts = self.probe(aircraft("A", -78 + i * 0.013, 35000, latitude=39 + i * 0.007, heading=i * 7, ground_speed=0))
+            self.assertIsNotNone(non_alerts["A"]["p_steps"][0]["latitude"], i)
+
     def test_deviation_from_the_route(self):
         for latitude, nm in ((38.1, 6), (38.5, 30)):
             _, non_alerts = self.probe(aircraft("A", -77, 35000, latitude=latitude, track=0, previous_track=0))
@@ -392,6 +397,25 @@ class StarDescentTests(unittest.TestCase):
         self.assertAlmostEqual(flown[-1], 20000, delta=400)
         self.assertIn("STAR_STEEP", [step["why"] for step in steps])
 
+    def test_crosses_too_high_rather_than_diving_to_a_near_crossing(self):
+        for nm in (0.1, 1, 3, 10):
+            steps = fly(30000, -1500, ground_speed=450,
+                        crossings=[{"name": "NEARR", "nm": nm, "mins": nm / 7.5, "min_altitude": None, "max_altitude": 24000}])
+            self.assertGreater(len(steps), 50, nm)
+            self.assertGreaterEqual(min(step["vertical_speed"] for step in steps), -6000, nm)
+
+    def test_steep_descent_stops_at_the_crossing_altitude(self):
+        steps = fly(24500, -500, crossings=[{"name": "NEARR", "nm": 3, "mins": 0.4, "min_altitude": None, "max_altitude": 24000}])
+        self.assertEqual(steps[0]["why"], "STAR_STEEP")
+        self.assertGreaterEqual(min(step["altitude"] for step in steps if step["nm"] <= 3), 24000)
+
+    def test_stays_above_the_minimum_of_a_later_crossing(self):
+        steps = fly(35000, -3000, crossings=[
+            {"name": "FIRST", "nm": 50, "mins": 6.25, "min_altitude": None, "max_altitude": 30000},
+            {"name": "LATER", "nm": 80, "mins": 10, "min_altitude": 27000, "max_altitude": 27000}])
+        self.assertEqual(min(step["altitude"] for step in steps if step["nm"] < 80), 27000)
+        self.assertIn(("STAR_LEVEL", "LATER"), [(step["why"], step["crossing"]) for step in steps])
+
     def test_does_not_climb_below_a_crossing(self):
         steps = fly(20000, -500, crossings=[{"name": "MIDDD", "nm": 60, "mins": 7.5, "min_altitude": 23000, "max_altitude": None}])
         self.assertEqual((steps[10]["altitude"], steps[10]["why"]), (20000, "STAR_LEVEL"))
@@ -476,6 +500,7 @@ class ConflictHistoryTests(unittest.TestCase):
 
     def test_first_update_after_a_gap_shows_everything_but_keeps_nothing(self):
         self.assertEqual(self.refresh(8, seconds=600), 8)
+        self.assertEqual(self.refresh(8, new_data=False), 8)  # not new, so it can't be confirmed yet
         self.assertIsNone(self.refresh())
 
 
@@ -632,9 +657,14 @@ class VatsimFetchTests(unittest.TestCase):
         self.assertGreater(get.call_args.kwargs["timeout"], 0)
 
     @staticmethod
-    def pilot(callsign, latitude, altitude, longitude=-77):
+    def pilot(callsign, latitude, altitude, longitude=-77, **overrides):
         return {"callsign": callsign, "latitude": latitude, "longitude": longitude, "altitude": altitude,
-                "flight_plan": {"flight_rules": "I"}}
+                "groundspeed": 450, "heading": 90, "flight_plan": {"flight_rules": "I"}} | overrides
+
+    def test_aircraft_with_missing_data_are_skipped(self):
+        callsigns, _ = self.fetch(self.pilot("OK", 41.5, 30000), self.pilot("A", 41.5, 30000, groundspeed=None),
+                                  self.pilot("B", 41.5, 30000, heading=None), self.pilot("C", 41.5, None))
+        self.assertEqual(callsigns, ["OK"])
 
     def test_aircraft_below_fl180_are_not_inside(self):
         callsigns, _ = self.fetch(self.pilot("LOW", 37.5, 17999), self.pilot("BELOW_HIGH", 41.5, 17999),

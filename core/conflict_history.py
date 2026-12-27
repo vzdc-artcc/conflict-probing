@@ -9,6 +9,7 @@ class ConflictHistory:
 
     def __init__(self):
         self.update = 0
+        self.first_update = None
         self.updated_at = None
         self.positions = None
         self.pairs = {}
@@ -24,6 +25,8 @@ class ConflictHistory:
             self.pairs = {}
         if positions != self.positions:
             self.update += 1
+        if is_first:
+            self.first_update = self.update
         self.positions, self.updated_at = positions, now
 
         for key, info in conflicts.items():
@@ -45,7 +48,7 @@ class ConflictHistory:
                 entry['shown'] = len(recent) >= CONFIRM_UPDATES or _is_urgent(entry)
 
             # the first ones can't be confirmed, and hiding them would look like there are none
-            if entry['shown'] or is_first:
+            if entry['shown'] or self.update == self.first_update:
                 elapsed = (now - entry['seen_at']) / 60 if missing else 0
                 for key, info in entry['conflicts'].items():
                     minutes = max(0, round(info['conflict']['conflict_time_minutes_ahead'] - elapsed, 3))

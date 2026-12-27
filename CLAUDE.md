@@ -105,8 +105,8 @@ from recorded events. Unknown types use `JET` or `PROPELLER`, by their speed.
 - `filed_speed` is in `/data` but isn't used: it didn't make the predicted cruise speed better in 270 live climbs.
 
 **STAR descents** (`star_descent.py`): `star_descent` has the `star` and the `crossings` ahead (`min_altitude` and/or
-`max_altitude`), or is null, as for level aircraft. The aircraft keeps its rate, levels off at the lowest altitude for the next
-crossing, and descends faster if it would cross too high. Runway transitions are left out. These are guesses: a controller may
+`max_altitude`), or is null, as for level aircraft. The aircraft keeps its rate, stays above the highest `min_altitude` ahead, and
+descends faster if it would cross too high, up to `MAX_STAR_DESCENT_RATE_FPM`. Runway transitions are left out. These are guesses: a controller may
 have given other altitudes.
 
 **Headings** (`course.py`): `track`, the direction between the last positions, is compared with the route. The reported heading
@@ -145,7 +145,7 @@ output, `altitude` is as VATSIM reports it, while `p_altitude` and the `p_steps`
 | Red alerts that were losses of separation | 24% | |
 | Red and yellow together | 14% | 11% (best test version 20%) |
 | Losses with a red alert, at any time | 94% | 92%, without late ones |
-| ... at least 2 / 5 minutes ahead | 69% / 39% | |
+| ... at least 2 / 5 minutes ahead | 70% / 39% | |
 
 `p_steps` is the predicted track. `p_latitude/p_longitude/p_altitude` is the position at conflict time for alerts, and the last
 predicted position for non-alerts. VATSIM has no vertical speed, so it is 0 the first time a callsign is seen. History is kept for

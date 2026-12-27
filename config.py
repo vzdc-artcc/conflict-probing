@@ -17,6 +17,8 @@ RATE_MEMORY_MINUTES = 4
 MAX_ALTITUDE_FT = 45000
 # to tell when a level aircraft must start down for its STAR
 STAR_DESCENT_RATE_FPM = 2300
+# the most to meet a STAR restriction. If this isn't enough, it crosses too high
+MAX_STAR_DESCENT_RATE_FPM = 6000
 # at and above this altitude aircraft fly flight levels (standard pressure) instead of true altitude
 PRESSURE_ALTITUDE_FLOOR_FT = 18000
 

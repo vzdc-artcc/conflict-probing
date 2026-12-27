@@ -1,6 +1,7 @@
 import math
 
-from config import (CLIMB_ABOVE_ASSIGNED_MINUTES, MAX_ALTITUDE_FT, RATE_MEMORY_MINUTES, VERTICAL_TOLERANCE_FT)
+from config import (CLIMB_ABOVE_ASSIGNED_MINUTES, MAX_ALTITUDE_FT, MAX_STAR_DESCENT_RATE_FPM, RATE_MEMORY_MINUTES,
+                    VERTICAL_TOLERANCE_FT)
 from core.performance import get_performance, interpolate
 from core.position_prediction import is_climbing_above_assigned, is_level, predict_lat_long
 
@@ -67,14 +68,20 @@ def simulate(ac, next_waypoints, altitude, assigned, crossings, minutes, start=N
                 rate, why = 0, why if is_above_assigned else 'ASSIGNED'
         elif climb is False:
             ahead = [crossing for crossing in crossings if crossing['nm'] > flown]
+            lowest = steep_to = None
             for crossing in ahead:
                 if crossing['max_altitude'] is not None:
                     needed = (altitude - crossing['max_altitude']) / (crossing['nm'] - flown) * ground_speed / 60
+                    needed = min(needed, MAX_STAR_DESCENT_RATE_FPM)
                     if needed > rate:
-                        rate, why, limit_name = needed, 'STAR_STEEP', crossing['name']
-            lowest = ahead[0]['min_altitude'] if ahead else None
-            if lowest is not None and altitude <= lowest:
-                rate, why, limit_name = 0, 'STAR_LEVEL', ahead[0]['name']
+                        rate, why, limit_name, steep_to = needed, 'STAR_STEEP', crossing['name'], crossing['max_altitude']
+            # the next one can have no minimum while a later one does
+            highest = max((crossing for crossing in ahead if crossing['min_altitude'] is not None),
+                          key=lambda crossing: crossing['min_altitude'], default=None)
+            if highest:
+                lowest = highest['min_altitude']
+                if altitude <= lowest:
+                    rate, why, limit_name = 0, 'STAR_LEVEL', highest['name']
             if bottom is not None and altitude <= bottom:
                 rate, why, limit_name = 0, 'ASSIGNED', None
 
@@ -88,7 +95,7 @@ def simulate(ac, next_waypoints, altitude, assigned, crossings, minutes, start=N
         if climb:
             altitude = min(altitude + rate * duration, max(top, altitude))
         elif climb is False and rate:
-            limits = [limit for limit in (lowest, bottom) if limit is not None and limit <= altitude]
+            limits = [limit for limit in (lowest, bottom, steep_to) if limit is not None and limit <= altitude]
             altitude = max([altitude - rate * duration, *limits])
     return steps
 

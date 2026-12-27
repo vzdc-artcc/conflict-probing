@@ -4,6 +4,9 @@ from config import (DIRECT_TO_DEGREES, HEADING_DEGREES, HEADING_PREDICTION_MINUT
 from core.position_prediction import track_between_points
 from utils.great_circle import great_circle_destination, haversine_distance, nearest_point_on_path
 
+# so that an aircraft that doesn't move, e.g. a paused simulator, is still predicted
+MIN_HEADING_NM = 0.1
+
 
 def angle_between_tracks(a, b):
     return abs((a - b + 180) % 360 - 180)
@@ -62,6 +65,6 @@ def get_route_deviation(ac, after_gap):
 
 def _get_heading_waypoint(ac, track, minutes):
     # slightly further, as the prediction ends before its last waypoint
-    nm = ac['ground_speed'] * (minutes + 0.01) / 60
+    nm = max(ac['ground_speed'] * (minutes + 0.01) / 60, MIN_HEADING_NM)
     latitude, longitude = great_circle_destination(ac['latitude'], ac['longitude'], track, nm)
     return {'name': f'HDG {round(track) or 360:03}', 'latitude': latitude, 'longitude': longitude}

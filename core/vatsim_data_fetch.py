@@ -23,11 +23,13 @@ def fetch_vatsim_data():
         lat = pilot.get('latitude')
         lon = pilot.get('longitude')
         altitude = pilot.get('altitude')
+        ground_speed = pilot.get('groundspeed')
+        heading = pilot.get('heading')
 
         plan = pilot.get('flight_plan')
         if plan is None or plan.get('flight_rules') == 'V':
             continue
-        elif lat is None or lon is None or altitude is None:
+        elif None in (lat, lon, altitude, ground_speed, heading):
             continue
 
         is_inside = is_inside_boundary(lat, lon, altitude, low_boundary, high_boundary)
@@ -39,8 +41,8 @@ def fetch_vatsim_data():
             'longitude': lon,
             'altitude': altitude,
             'altimeter': pilot.get('qnh_i_hg'),
-            'ground_speed': pilot.get('groundspeed'),
-            'heading': pilot.get('heading'),
+            'ground_speed': ground_speed,
+            'heading': heading,
             'departure': plan.get('departure'),
             'arrival': plan.get('arrival'),
             'route': plan.get('route'),
