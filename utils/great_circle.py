@@ -61,6 +61,30 @@ def haversine_distance(lat1, lon1, lat2, lon2):
     return EARTH_RADIUS_NM * c
 
 
+def get_distances(latitude, longitude, waypoints):
+    """NM along the route from a position to each waypoint."""
+    nm, distances = 0, []
+    for waypoint in waypoints:
+        nm += haversine_distance(latitude, longitude, waypoint['latitude'], waypoint['longitude'])
+        latitude, longitude = waypoint['latitude'], waypoint['longitude']
+        distances.append(nm)
+    return distances
+
+
+def nearest_point_on_path(position_start, position_end, point):
+    """(latitude, longitude) of the nearest point between start and end."""
+    u, w, p = (latlon_to_unit(*position) for position in (position_start, position_end, point))
+    length = angle_between(u, w)
+    if length < 1e-9:
+        return position_start
+    v = tuple((w_i - math.cos(length) * u_i) / math.sin(length) for w_i, u_i in zip(w, u))
+    along = math.atan2(_dot(v, p), _dot(u, p))
+    if not 0 <= along <= length:
+        return position_start if angle_between(u, p) < angle_between(w, p) else position_end
+    x, y, z = (math.cos(along) * u_i + math.sin(along) * v_i for u_i, v_i in zip(u, v))
+    return math.degrees(math.asin(_clamp(z))), math.degrees(math.atan2(y, x))
+
+
 WAYPOINT_TOLERANCE_RAD = nm_to_radians(WAYPOINT_TOLERANCE_NM)
 
 

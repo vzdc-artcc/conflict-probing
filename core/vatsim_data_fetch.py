@@ -1,13 +1,15 @@
 import requests
 
-from config import VATSIM_DATA_URL, PROBE_ARTCC, HIGH_BOUNDARY_FLOOR_FT, ALTITUDE_FLOOR_FT
-from core.boundary import is_inside_polygon
+from config import PROBE_ARTCC, TRACK_FLOOR_FT, VATSIM_DATA_URL
+from core.boundary import is_inside_boundary, is_near_boundary
 from utils.faa import get_artcc_boundary
 from utils.vertical_speed import batch_compute_vertical_speed
 
 VATSIM_TIMEOUT_SECONDS = 10
 
+
 def fetch_vatsim_data():
+    """IFR aircraft that are inside the boundary, or near enough to get there."""
     low_boundary = get_artcc_boundary(PROBE_ARTCC, "LOW")
     high_boundary = get_artcc_boundary(PROBE_ARTCC, "HIGH")
 
@@ -22,13 +24,14 @@ def fetch_vatsim_data():
         lon = pilot.get('longitude')
         altitude = pilot.get('altitude')
 
-        if pilot.get('flight_plan') is None:
+        plan = pilot.get('flight_plan')
+        if plan is None or plan.get('flight_rules') == 'V':
             continue
-        elif pilot.get('flight_plan').get('flight_rules') == 'V':
+        elif lat is None or lon is None or altitude is None:
             continue
-        elif lat is None or lon is None or altitude is None or (ALTITUDE_FLOOR_FT is not None and altitude < ALTITUDE_FLOOR_FT):
-            continue
-        elif not is_inside_polygon(lat, lon, high_boundary if altitude >= HIGH_BOUNDARY_FLOOR_FT else low_boundary):
+
+        is_inside = is_inside_boundary(lat, lon, altitude, low_boundary, high_boundary)
+        if not is_inside and (altitude < TRACK_FLOOR_FT or not is_near_boundary(lat, lon, low_boundary, high_boundary)):
             continue
         pilots.append({
             'callsign': pilot.get('callsign'),
@@ -38,11 +41,15 @@ def fetch_vatsim_data():
             'altimeter': pilot.get('qnh_i_hg'),
             'ground_speed': pilot.get('groundspeed'),
             'heading': pilot.get('heading'),
-            'departure': pilot.get('flight_plan', {}).get('departure'),
-            'arrival': pilot.get('flight_plan', {}).get('arrival'),
-            'route': pilot.get('flight_plan', {}).get('route'),
-            'cruising_altitude': pilot.get('flight_plan', {}).get('altitude'),
+            'departure': plan.get('departure'),
+            'arrival': plan.get('arrival'),
+            'route': plan.get('route'),
+            'cruising_altitude': plan.get('altitude'),
+            'aircraft_type': plan.get('aircraft_short'),
+            'filed_speed': plan.get('cruise_tas'),
             'vertical_speed': 0,
+            'last_updated': pilot.get('last_updated'),
+            'is_inside': is_inside,
         })
 
     return batch_compute_vertical_speed(pilots)
