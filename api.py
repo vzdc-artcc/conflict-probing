@@ -7,12 +7,15 @@ import os
 
 from config import REPEAT_TIME, DATA_CACHE_FILE, config_vars
 from conflict_probing import get_aircraft_conflict_status
+from core.conflict_history import ConflictHistory
+from core.explanation import get_explanation, save as save_explanations
 from utils.faa import refresh_navdata, refresh_prd
 
 app = FastAPI()
 
 cache_lock = Lock()
 update_lock = Lock()
+conflict_history = ConflictHistory()  # only used while holding update_lock
 last_update = 0
 nightly_refresh_thread: Thread | None = None
 
@@ -24,7 +27,8 @@ def update_cache():
     if not update_lock.acquire(blocking=False):
         return
     try:
-        conflicting, non_conflicting, timestamp = get_aircraft_conflict_status()
+        explanations = {}
+        conflicting, non_conflicting, timestamp = get_aircraft_conflict_status(conflict_history, explanations)
 
         cache_dir = os.path.dirname(DATA_CACHE_FILE)
         if cache_dir and not os.path.exists(cache_dir):
@@ -37,6 +41,7 @@ def update_cache():
                     "non_alerts": non_conflicting,
                     "timestamp": timestamp
                 }, f)
+            save_explanations(explanations)
         last_update = timestamp
     finally:
         update_lock.release()
@@ -124,6 +129,12 @@ def get_data(background_tasks: BackgroundTasks):
         background_tasks.add_task(update_cache)
 
     return data
+
+
+@app.get("/debug")
+def debug(callsign: str = ""):
+    with cache_lock:
+        return get_explanation(callsign.strip().upper())
 
 
 @app.get("/decode")

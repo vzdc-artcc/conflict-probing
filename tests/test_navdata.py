@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from utils import faa, navdb
 
 NASR_CSVS = {
     "APT_BASE": 'ARPT_ID,ELEV,LAT_DECIMAL,LONG_DECIMAL\n"IAD",312.4,38.9,-77.4\n"ATL",1026,33.6,-84.4\n',
-    "NAV_BASE": 'NAV_ID,LAT_DECIMAL,LONG_DECIMAL\n"AML",38.9,-77.5\n"AML",1,1\n',
+    "NAV_BASE": 'NAV_ID,LAT_DECIMAL,LONG_DECIMAL,MAG_VARN,MAG_VARN_HEMIS\n"AML",38.9,-77.5,"",""\n"AML",1,1,"",""\n',
     "FIX_BASE": 'FIX_ID,LAT_DECIMAL,LONG_DECIMAL\n"FIXAA",38,-77\n"FIXBB",37,-78\n"FIXCC",36,-79\n"FIXDD",35,-80\n',
     "AWY_BASE": 'AWY_ID,AIRWAY_STRING\n"Q97","FIXAA FIXBB FIXCC FIXDD"\n',
     "DP_RTE": 'ROUTE_NAME,TRANSITION_COMPUTER_CODE,POINT_SEQ,POINT\n"T","TESTT1.FIXCC",10,"FIXAA"\n'
@@ -121,6 +122,29 @@ class NavdataTests(unittest.TestCase):
         self.assertEqual(faa.get_lat_lon("AML"), (38.9, -77.5))
         self.assertIsNone(faa.get_lat_lon("IAD"))
 
+    def test_old_revisions_of_procedures(self):
+        self.assertEqual(self.names("KIAD TESTT9 FIXCC KATL"), ["KIAD", "FIXAA", "FIXBB", "FIXCC", "KATL"])
+        self.assertEqual(self.names("KATL FIXAA ARRIV1 KIAD"), ["KATL", "FIXAA", "FIXBB", "FIXCC", "KIAD"])
+        self.assertEqual(faa.get_current_procedure("ARRIV1"), "ARRIV2")
+        self.assertEqual(faa.get_current_procedure("OTHER3"), "OTHER3")
+        # both are current
+        self.refresh_nasr({**NASR_CSVS, "STAR_RTE": NASR_CSVS["STAR_RTE"] + '"T","FIXAA.ARRIV7",10,"FIXAA"\n'})
+        self.assertEqual(faa.get_current_procedure("ARRIV2"), "ARRIV2")
+
+    def test_airways_with_the_same_id(self):
+        self.refresh_nasr({**NASR_CSVS, "AWY_BASE": 'AWY_ID,AIRWAY_STRING\n"Y299",""\n"Y299","AAAAA BBBBB"\n'
+                                                    '"Y299","FIXAA FIXBB FIXCC"\n'})
+        self.assertEqual(self.names("FIXAA Y299 FIXCC"), ["FIXAA", "FIXBB", "FIXCC"])
+
+    def test_radials_are_magnetic(self):
+        header = "NAV_ID,LAT_DECIMAL,LONG_DECIMAL,MAG_VARN,MAG_VARN_HEMIS\n"
+        self.refresh_nasr({**NASR_CSVS, "NAV_BASE": header + '"AML",38,-77,"10","W"\n"DME",38,-78,"",""\n"FAR",30,-90,"5","E"\n'})
+        for point in ("AML100060", "DME100060"):  # a DME has none, so it uses that of AML
+            latitude, longitude = faa.get_lat_lon(point)
+            self.assertAlmostEqual(latitude, 38, delta=0.01)
+            self.assertGreater(longitude, faa.get_lat_lon(point[:3])[1] + 1)
+        self.assertLess(faa.get_lat_lon("FAR090060")[0], 29.95)
+
     def test_procedures_follow_flight_order_when_nasr_reverses_them(self):
         def reverse(text):
             header, *rows = text.splitlines()
@@ -151,6 +175,41 @@ class NavdataTests(unittest.TestCase):
         self.refresh_nasr(NASR_CSVS | {"FIX_BASE": 'FIX_ID,LAT_DECIMAL,LONG_DECIMAL\n"FIXAA",40,-70\n'})
         self.assertEqual(faa.get_lat_lon("FIXAA"), (40.0, -70.0))
         self.assertIsNone(faa.get_lat_lon("FIXBB"))
+
+    def test_star_points_from_cifp(self):
+        def record(route_type, transition, sequence, fix, description="", first="", second=""):
+            fields = {0: "SUSAP", 6: "KIAD", 12: "E", 13: "CAVLR7", 19: route_type, 20: transition, 26: sequence, 29: fix,
+                      38: "0", 82: description, 84: first, 89: second}
+            line = [" "] * 132
+            for start, text in fields.items():
+                line[start:start + len(text)] = text
+            return "".join(line)
+
+        lines = [record("4", "DORRN", "020", "PERKN", "B", "FL230", "FL220"), record("4", "DORRN", "010", "DORRN"),
+                 record("5", "", "010", "BNTLY", "", "13000"), record("5", "", "020", "MEEGO", "+", "11000"),
+                 record("5", "", "030", "CAVLR", "-", "10000"), record("6", "RW30", "010", "CAVLR", "", "10000")]
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("FAACIFP18", "HDR\r\n" + "\r\n".join(lines))
+        self.assertEqual(faa.get_star_points("KIAD", "CAVLR7"), ({}, []))  # before it is loaded
+        with patch.object(faa.requests, "get", return_value=FakeResponse(buffer.getvalue())):
+            faa.refresh_cifp()
+
+        def values(points):
+            return [(point["name"], point["min_altitude"], point["max_altitude"]) for point in points]
+        transitions, common = faa.get_star_points("KIAD", "CAVLR7")
+        self.assertEqual({name: values(points) for name, points in transitions.items()},
+                         {"DORRN": [("DORRN", None, None), ("PERKN", 22000, 23000)]})
+        self.assertEqual(values(common), [("BNTLY", 13000, 13000), ("MEEGO", 11000, None), ("CAVLR", None, 10000)])
+
+    def test_cifp_url_is_the_current_cycle(self):
+        for day, expected in ((date(2026, 12, 23), "261126"), (date(2026, 12, 24), "261224"), (date(2027, 1, 21), "270121")):
+            self.assertTrue(faa.get_cifp_url(day).endswith(f"CIFP_{expected}.zip"), day)
+
+    def test_failed_cifp_refresh_does_not_stop_the_others(self):
+        with patch.object(faa, "refresh_nasr"), patch.object(faa, "refresh_prd"), \
+                patch.object(faa, "refresh_cifp", side_effect=RuntimeError("offline")):
+            faa.refresh_navdata()
 
     def test_failed_refresh_keeps_old_data(self):
         for broken in ({k: v for k, v in NASR_CSVS.items() if k != "ATC_BASE"}, NASR_CSVS | {"ATC_BASE": ""}):

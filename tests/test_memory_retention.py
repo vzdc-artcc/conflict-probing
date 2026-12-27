@@ -66,7 +66,7 @@ class CacheRefreshLockTests(unittest.TestCase):
 
         calls = 0
 
-        def refresh():
+        def refresh(history, explanations):
             nonlocal calls
             calls += 1
             time.sleep(0.05)
@@ -74,6 +74,7 @@ class CacheRefreshLockTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(api, "get_aircraft_conflict_status", side_effect=refresh), \
+                    patch.object(api, "save_explanations"), \
                     patch.object(api, "DATA_CACHE_FILE", str(Path(temp_dir) / "cache.json")):
                 first = threading.Thread(target=api.update_cache)
                 second = threading.Thread(target=api.update_cache)

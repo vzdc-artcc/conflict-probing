@@ -1,4 +1,7 @@
-from config import ALTITUDE_FLOOR_FT, HIGH_BOUNDARY_FLOOR_FT, PROBE_ARTCC
+import math
+
+from config import (ALTITUDE_FLOOR_FT, CONFLICT_CHECKS_PER_STEP, FLOOR_TOLERANCE_FT, HIGH_BOUNDARY_FLOOR_FT,
+                    MAX_MINUTES_OUTSIDE, PREDICTION_PRECISION_MINUTES, PROBE_ARTCC, TRACK_MARGIN_NM)
 from utils.faa import get_artcc_boundary
 
 
@@ -15,6 +18,29 @@ def get_boundary_geojson():
             "geometry": {"type": "Polygon", "coordinates": [[[lon, lat] for lat, lon in points + points[:1]]]},
         })
     return {"type": "FeatureCollection", "features": features}
+
+
+def is_inside_boundary(lat, lon, altitude, low_boundary, high_boundary):
+    if ALTITUDE_FLOOR_FT is not None and altitude < ALTITUDE_FLOOR_FT:
+        return False
+    return is_inside_polygon(lat, lon, high_boundary if altitude >= HIGH_BOUNDARY_FLOOR_FT else low_boundary)
+
+
+def get_nearly_inside(steps, is_inside, boundaries):
+    """For each step, whether the aircraft is inside within MAX_MINUTES_OUTSIDE of it. is_inside is for now."""
+    inside = [is_inside and step['mins'] == 0
+              or is_inside_boundary(step['latitude'], step['longitude'], step['altitude'] + FLOOR_TOLERANCE_FT, *boundaries)
+              for step in steps]
+    nearby = round(MAX_MINUTES_OUTSIDE * CONFLICT_CHECKS_PER_STEP / PREDICTION_PRECISION_MINUTES)
+    return [any(inside[max(0, i - nearby):i + nearby + 1]) for i in range(len(inside))]
+
+
+def is_near_boundary(lat, lon, *polygons):
+    """Whether a point is within about TRACK_MARGIN_NM of the polygons' bounding box."""
+    lats, lons = zip(*(point for polygon in polygons for point in polygon))
+    margin = TRACK_MARGIN_NM / 60
+    lon_margin = margin / math.cos(math.radians(lat))
+    return min(lats) - margin <= lat <= max(lats) + margin and min(lons) - lon_margin <= lon <= max(lons) + lon_margin
 
 
 def is_inside_polygon(lat, lon, polygon):

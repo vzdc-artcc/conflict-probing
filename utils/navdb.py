@@ -14,7 +14,7 @@ from config import NAVDATA_DB_FILE
 # Columns stored as numbers. Everything else stays text so IDs like "00R" are never altered.
 # API responses expose these types, so declare a column here before exposing it as a number.
 FLOAT_COLUMNS = {"LAT_DECIMAL", "LONG_DECIMAL", "SITE_NO"}
-INTEGER_COLUMNS = {"POINT_SEQ", "Seq"}
+INTEGER_COLUMNS = {"POINT_SEQ", "Seq", "MIN_ALT", "MAX_ALT", "SPEED"}
 
 INDEXES = {
     "APT_BASE": ["ARPT_ID"],
@@ -24,6 +24,7 @@ INDEXES = {
     "DP_RTE": ["TRANSITION_COMPUTER_CODE"],
     "FIX_BASE": ["FIX_ID"],
     "NAV_BASE": ["NAV_ID"],
+    "STAR_CROSSING": ["STAR"],
     "STAR_RTE": ["TRANSITION_COMPUTER_CODE"],
     "PRD": ["Orig", "Dest"],
 }
