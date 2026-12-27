@@ -31,15 +31,22 @@ def get_star(route, arrival):
     return None
 
 
-def add_star_fixes(route_lat_lon, points):
-    """Add the common part of the STAR, which decode_route leaves out, before the arrival airport."""
-    names = {waypoint['name'] for waypoint in route_lat_lon}
-    added = []
-    for point in points:
-        lat_lon = None if point['name'] in names else get_lat_lon(point['name'])
+def add_star_fixes(route_lat_lon, points, arrival):
+    """End the route with the points of the STAR, as decode_route leaves out its common part, and the arrival airport."""
+    names = [waypoint['name'] for waypoint in route_lat_lon]
+    airport = route_lat_lon[-1:] if names and names[-1] == arrival else []
+    before = route_lat_lon[:len(names) - len(airport)]
+    entry = points[0]['name']
+    if entry in names:
+        before = before[:len(names) - 1 - names[::-1].index(entry)]
+
+    fixes = []
+    # a STAR that ends in a hold has its last fix twice, and some end at the airport
+    for name in dict.fromkeys(point['name'] for point in points):
+        lat_lon = None if name == arrival else get_lat_lon(name)
         if lat_lon:
-            added.append({'name': point['name'], 'latitude': lat_lon[0], 'longitude': lat_lon[1]})
-    return route_lat_lon[:-1] + added + route_lat_lon[-1:] if route_lat_lon else route_lat_lon
+            fixes.append({'name': name, 'latitude': lat_lon[0], 'longitude': lat_lon[1]})
+    return before + fixes + airport
 
 
 def get_crossings(latitude, longitude, ground_speed, next_waypoints, points):

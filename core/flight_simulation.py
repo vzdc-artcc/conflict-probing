@@ -75,9 +75,11 @@ def simulate(ac, next_waypoints, altitude, assigned, crossings, minutes, start=N
                     needed = min(needed, MAX_STAR_DESCENT_RATE_FPM)
                     if needed > rate:
                         rate, why, limit_name, steep_to = needed, 'STAR_STEEP', crossing['name'], crossing['max_altitude']
-            # the next one can have no minimum while a later one does
-            highest = max((crossing for crossing in ahead if crossing['min_altitude'] is not None),
-                          key=lambda crossing: crossing['min_altitude'], default=None)
+            # The next one can have no minimum while a later one does. If it already descends well below one, it doesn't
+            # follow it.
+            minimums = [crossing for crossing in ahead if crossing['min_altitude'] is not None
+                        and (start or crossing['min_altitude'] <= altitude + VERTICAL_TOLERANCE_FT)]
+            highest = max(minimums, key=lambda crossing: crossing['min_altitude'], default=None)
             if highest:
                 lowest = highest['min_altitude']
                 if altitude <= lowest:

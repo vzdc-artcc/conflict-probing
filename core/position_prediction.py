@@ -43,6 +43,11 @@ def is_climbing_above_assigned(alt, vs, assigned):
     return not is_level(vs) and vs > 0 and assigned is not None and alt > assigned + VERTICAL_TOLERANCE_FT
 
 
+def is_level_at_assigned(alt, vs, assigned):
+    """Whether it is level at, or a few feet above, its assigned altitude. That isn't a clearance to descend."""
+    return is_level(vs) and assigned is not None and 0 <= alt - assigned <= VERTICAL_TOLERANCE_FT
+
+
 def altitude_guess(alt, vs, assigned, other_alt):
     """Why a conflict at other_alt depends on a guess, or None. Temporary altitudes aren't in the VATSIM data."""
     if is_level(vs):

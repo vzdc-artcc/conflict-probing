@@ -90,6 +90,8 @@ which needs a controller login. So `simulate` assumes:
   clearance), so the climb continues for `CLIMB_ABOVE_ASSIGNED_MINUTES`, and `above_assigned_altitude` is true after
   `ABOVE_ASSIGNED_UPDATES` updates.
 - Descents level off at an assigned altitude below the aircraft. Otherwise they follow the STAR, or continue without one.
+- Aircraft are often a few feet above their assigned altitude. If level there, it isn't a clearance to descend
+  (`is_level_at_assigned`). Doing the same for aircraft that just started down made the predicted descents worse.
 
 **What if** (`what_if.py`): late alerts are most often a level aircraft that started down. So a level aircraft on its route is
 also checked as if it descends from the usual point (`DESCENT_NM_PER_1000_FT`) or where its STAR needs it to, or as if it climbs
@@ -106,7 +108,8 @@ from recorded events. Unknown types use `JET` or `PROPELLER`, by their speed.
 
 **STAR descents** (`star_descent.py`): `star_descent` has the `star` and the `crossings` ahead (`min_altitude` and/or
 `max_altitude`), or is null, as for level aircraft. The aircraft keeps its rate, stays above the highest `min_altitude` ahead, and
-descends faster if it would cross too high, up to `MAX_STAR_DESCENT_RATE_FPM`. Runway transitions are left out. These are guesses: a controller may
+descends faster if it would cross too high, up to `MAX_STAR_DESCENT_RATE_FPM`. A `min_altitude` that it is already well below while
+descending doesn't count. Runway transitions are left out. These are guesses: a controller may
 have given other altitudes.
 
 **Headings** (`course.py`): `track`, the direction between the last positions, is compared with the route. The reported heading
@@ -145,7 +148,7 @@ output, `altitude` is as VATSIM reports it, while `p_altitude` and the `p_steps`
 | Red alerts that were losses of separation | 24% | |
 | Red and yellow together | 14% | 11% (best test version 20%) |
 | Losses with a red alert, at any time | 94% | 92%, without late ones |
-| ... at least 2 / 5 minutes ahead | 70% / 39% | |
+| ... at least 2 / 5 minutes ahead | 69% / 39% | |
 
 `p_steps` is the predicted track. `p_latitude/p_longitude/p_altitude` is the position at conflict time for alerts, and the last
 predicted position for non-alerts. VATSIM has no vertical speed, so it is 0 the first time a callsign is seen. History is kept for

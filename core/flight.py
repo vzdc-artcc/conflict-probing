@@ -5,7 +5,8 @@ from core.boundary import get_nearly_inside
 from core.course import get_next_waypoints, get_route_deviation
 from core.flight_simulation import set_crossing_times, simulate
 from core.flightplan_route import decode_route
-from core.position_prediction import altitude_guess, indicated_altitude, is_level, parse_cruising_altitude
+from core.position_prediction import (altitude_guess, indicated_altitude, is_level, is_level_at_assigned,
+                                      parse_cruising_altitude)
 from core.route_segment import get_current_route_segment
 from core.star_descent import add_star_fixes, get_crossings, get_latest_descent, get_star
 from core.what_if import WhatIf, get_what_if
@@ -44,7 +45,7 @@ def predict_flight(ac, boundaries):
     altimeter, is_inside = ac.pop('altimeter'), ac.pop('is_inside')
     route, after_gap = decode_route(f"{ac['departure']} {ac['route']} {ac['arrival']}")
     star = get_star(ac['route'], ac['arrival'])
-    ac['route_lat_lon'] = add_star_fixes(route, star[1]) if star else route
+    ac['route_lat_lon'] = add_star_fixes(route, star[1], ac['arrival']) if star else route
 
     segment, deviation = get_current_route_segment(ac['route_lat_lon'], (ac['latitude'], ac['longitude'])) or (None, None)
     waypoints, course = get_next_waypoints(ac, segment)
@@ -59,6 +60,8 @@ def predict_flight(ac, boundaries):
     vertical_speed = ac['vertical_speed']
     altitude = indicated_altitude(ac['altitude'], altimeter, is_climbing=vertical_speed > VS_ZERO_RANGE[1])
     assigned = parse_cruising_altitude(ac['cruising_altitude'])
+    if is_level_at_assigned(altitude, vertical_speed, assigned):
+        altitude = assigned
     crossings = []
     if star and not on_heading:
         crossings = get_crossings(ac['latitude'], ac['longitude'], ac['ground_speed'], waypoints, star[1])

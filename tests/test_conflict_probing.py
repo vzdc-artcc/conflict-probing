@@ -319,6 +319,25 @@ class ConflictProbeTests(unittest.TestCase):
             self.assertIsNone(descend(cruising_altitude="33000")["star_descent"])  # the hard altitude is first
             self.assertIsNone(descend(vertical_speed=0)["star_descent"])  # level stays level
 
+    def test_a_few_feet_above_the_assigned_altitude_is_not_a_clearance(self):
+        points = [{"name": "WESTT", "min_altitude": None, "max_altitude": None},
+                  {"name": "MIDDD", "min_altitude": None, "max_altitude": 24000}]
+        self.star = ({"WESTT": points}, [])
+        with patch.dict(FIXES, {"MIDDD": (38.0, -77.0), "KDFW": (38.0, -74.0)}):
+            def probe(altitude, assigned="35000", **overrides):
+                alerts, non_alerts = self.probe(
+                    aircraft("A", -78.5, altitude, "WESTT MIDDD STARR2", arrival="KDFW", cruising_altitude=assigned, **overrides),
+                    aircraft("B", -75.9, 27000, "EASTT WESTT", cruising_altitude="27000"))
+                return alerts.get("A"), {**alerts, **non_alerts}["A"]
+
+            # level: the descent of the what-if follows the STAR
+            times = [probe(altitude)[0]["conflict_time_minutes_ahead"] for altitude in (34960, 35000, 35040, 35200)]
+            self.assertEqual(times, times[:1] * 4)
+            # it is about to reach the altitude it was cleared to
+            ac = probe(33200, "33000", vertical_speed=-1500)[1]
+            self.assertIsNone(ac["star_descent"])
+            self.assertEqual(ac["p_steps"][-1]["altitude"], 33000)
+
     def test_star_restriction_prevents_a_false_conflict(self):
         # A would descend through B at 26,000 ft after 6 minutes, but has to stay at 30,000 ft until MIDDD
         points = [{"name": "WESTT", "min_altitude": None, "max_altitude": None},
@@ -416,10 +435,30 @@ class StarDescentTests(unittest.TestCase):
         self.assertEqual(min(step["altitude"] for step in steps if step["nm"] < 80), 27000)
         self.assertIn(("STAR_LEVEL", "LATER"), [(step["why"], step["crossing"]) for step in steps])
 
-    def test_does_not_climb_below_a_crossing(self):
-        steps = fly(20000, -500, crossings=[{"name": "MIDDD", "nm": 60, "mins": 7.5, "min_altitude": 23000, "max_altitude": None}])
-        self.assertEqual((steps[10]["altitude"], steps[10]["why"]), (20000, "STAR_LEVEL"))
+    def test_slightly_below_a_minimum_is_level_until_the_crossing(self):
+        steps = fly(22800, -500, crossings=[{"name": "MIDDD", "nm": 60, "mins": 7.5, "min_altitude": 23000, "max_altitude": None}])
+        self.assertEqual((steps[10]["altitude"], steps[10]["why"]), (22800, "STAR_LEVEL"))
         self.assertEqual(steps[-1]["why"], "DESCENT")  # after it
+
+    def test_descent_well_below_a_minimum_continues(self):
+        steps = fly(23000, -2000, crossings=[{"name": "MIDDD", "nm": 60, "mins": 7.5, "min_altitude": 24000, "max_altitude": None}])
+        self.assertEqual({step["why"] for step in steps}, {"DESCENT"})
+
+    def test_star_fixes_end_the_route_in_order(self):
+        def add(route, star, arrival="KDFW"):
+            points = {name: {"name": name, "latitude": 38.0, "longitude": -80.0 + i} for i, name in enumerate("ABCDE")}
+            points["KDFW"] = {"name": "KDFW", "latitude": 38.0, "longitude": -70.0}
+            with patch.object(star_descent, "get_lat_lon", side_effect=lambda name: name in points and (
+                    points[name]["latitude"], points[name]["longitude"]) or None):
+                added = star_descent.add_star_fixes([points[name] for name in route], [{"name": name} for name in star], arrival)
+            return [waypoint["name"] for waypoint in added]
+
+        self.assertEqual(add(["A", "B", "KDFW"], "BCD"), ["A", "B", "C", "D", "KDFW"])
+        self.assertEqual(add(["A", "B", "KDFW"], "BCDD"), ["A", "B", "C", "D", "KDFW"])  # ends in a hold
+        self.assertEqual(add(["A", "B", "KDFW"], ["B", "C", "KDFW"]), ["A", "B", "C", "KDFW"])
+        self.assertEqual(add(["A", "B", "D", "KDFW"], "BCDE"), ["A", "B", "C", "D", "E", "KDFW"])  # C is only in the CIFP
+        self.assertEqual(add(["A", "B", "C"], "BCD", "05C"), ["A", "B", "C", "D"])  # unknown airport
+        self.assertEqual(add(["A", "KDFW"], "XCD"), ["A", "C", "D", "KDFW"])  # unknown entry
 
     def test_crossing_times_are_at_the_predicted_speeds(self):
         crossings = [{"nm": 60, "mins": 7.5}, {"nm": 1000, "mins": 125}]

@@ -39,7 +39,7 @@ class Flight:
         self.filed_altitude = self.cruise
         points = route_to_lat_lon(f"{self.departure} {self.route} {self.arrival}")
         star = get_star(self.route, self.arrival)
-        self.points = add_star_fixes(points, star[1]) if star else points
+        self.points = add_star_fixes(points, star[1], self.arrival) if star else points
         self.restrictions = {point["name"]: point for point in star[1]} if star and rng.random() < FOLLOWS_STAR else {}
         self.is_done = len(self.points) < 3
         if self.is_done:
